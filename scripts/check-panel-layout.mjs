@@ -99,8 +99,24 @@ await fs.writeFile(path.join(work, 'content.html'), `<!doctype html>
 <style>${css}</style>
 </head>
 ${body}
-<script>${panelScript}</script>
 <script>
+// The errors of the page: a script that does not run is half of the bugs. The handler
+// is here, before the script of the panel — the script of the panel is a module, and a
+// module that throws says nothing to the page.
+window.__errors = [];
+window.__errorDetails = [];
+window.addEventListener('error', (event) => {
+    window.__errors.push(String(event.message ?? event.error ?? ''));
+    window.__errorDetails.push({
+        message: String(event.message ?? ''),
+        line: event.lineno ?? 0,
+        column: event.colno ?? 0,
+        source: String(event.filename ?? ''),
+    });
+});
+</script>
+<script>${panelScript}</script>
+<script type="module">
 // A long conversation: the log must scroll, and the composer must stay where it is.
 const log = document.getElementById('log');
 for (let index = 0; index < 60; index += 1) {
@@ -109,6 +125,30 @@ for (let index = 0; index < 60; index += 1) {
     row.dataset.role = 'agent';
     row.textContent = 'Строка разговора ' + index + '. '.repeat(6);
     log.appendChild(row);
+}
+// The cards of the tools: they are the part that gets squeezed when the content does
+// not fit, so the check must have them.
+for (let index = 0; index < 8; index += 1) {
+    const card = document.createElement('div');
+    card.className = 'agent-tool';
+    card.dataset.kind = 'write';
+    card.dataset.status = 'done';
+    const head = document.createElement('div');
+    head.className = 'agent-tool-head';
+    const glyph = document.createElement('span');
+    glyph.className = 'agent-tool-glyph';
+    const name = document.createElement('span');
+    name.className = 'agent-tool-name';
+    name.textContent = 'запись файла';
+    const summary = document.createElement('span');
+    summary.className = 'agent-tool-summary';
+    summary.textContent = '+ index.html';
+    head.append(glyph, name, summary);
+    const args = document.createElement('div');
+    args.className = 'agent-tool-args';
+    args.textContent = 'path: index.html\\ncontent: "(120 строк)"';
+    card.append(head, args);
+    log.appendChild(card);
 }
 window.__ready = true;
 </script>
@@ -191,6 +231,26 @@ try {
     await command(socket, 3, 'Page.navigate', { url: pageUrl });
     await wait(2000);
 
+    // The errors of the frame: the message and where it happened.
+    const errors = await command(socket, 5, 'Runtime.evaluate', {
+        expression: `JSON.stringify(window.__errors ?? [])`,
+        returnByValue: true,
+    }).catch(() => null);
+    if (errors?.result?.value && errors.result.value !== '[]') {
+        console.log('the errors of the page:', errors.result.value);
+    }
+    const frameErrors = await command(socket, 6, 'Runtime.evaluate', {
+        expression: `(() => {
+            const frame = document.getElementById('frame');
+            const win = frame.contentWindow;
+            return JSON.stringify(win.__errorDetails ?? []);
+        })()`,
+        returnByValue: true,
+    }).catch(() => null);
+    if (frameErrors?.result?.value && frameErrors.result.value !== '[]') {
+        console.log('the errors of the frame:', frameErrors.result.value);
+    }
+
     const expression = `(async () => {
         const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
         const frame = document.getElementById('frame');
@@ -205,6 +265,12 @@ try {
         if (!doc) { return JSON.stringify({ error: 'no document', url: frame.src }); }
         const log = doc.getElementById('log');
         if (!log) { return JSON.stringify({ error: 'no log', html: doc.body ? doc.body.innerHTML.slice(0, 300) : 'no body' }); }
+        // The scripts of the frame: a module that did not run leaves the page empty.
+        const scripts = Array.from(doc.querySelectorAll('script')).map((node) => ({
+            type: node.type || 'classic',
+            head: (node.textContent || '').slice(0, 40),
+        }));
+        const frameErrors = Array.from(win.__errors ?? []);
         const body = doc.body;
         const composer = doc.getElementById('composer');
         const header = doc.querySelector('.agent-header');
@@ -216,6 +282,15 @@ try {
             logClientHeight: log.clientHeight,
             logScrollHeight: log.scrollHeight,
             logCanScroll: log.scrollHeight > log.clientHeight,
+            // The cards of the tools must keep their height: a flex column squeezes them
+            // when the content does not fit, and the card of a tool becomes a line.
+            cardHeights: Array.from(doc.querySelectorAll('.agent-tool')).map((card) => Math.round(card.getBoundingClientRect().height)),
+            cardCount: doc.querySelectorAll('.agent-tool').length,
+            msgCount: doc.querySelectorAll('.agent-msg').length,
+            logChildCount: doc.getElementById('log').childElementCount,
+            logHtmlHead: doc.getElementById('log').innerHTML.slice(0, 160),
+            scripts,
+            frameErrors,
             bodyHeight: body.getBoundingClientRect().height,
             bodyScrollHeight: body.scrollHeight,
             bodyOverflowY: bodyStyle.overflowY,
@@ -259,15 +334,30 @@ try {
     console.log('the height of the shell:', results.shellHeight, `(flex: ${results.shellFlex})`);
     console.log('the composer ends at   :', results.composerBottom, 'of', results.windowHeight);
     console.log('the page scrolls      :', results.pageScrolls, `(${results.pageScrollHeight} of ${results.windowHeight})`);
+    console.log('the cards of the tools:', results.cardCount, 'the heights:', JSON.stringify(results.cardHeights));
+    console.log('the children of the log:', results.logChildCount, '(the messages:', results.msgCount, ')');
+    console.log('    the html of the log:', JSON.stringify(results.logHtmlHead));
+    console.log('    the scripts of the frame:', JSON.stringify(results.scripts));
+    console.log('    the errors of the frame:', JSON.stringify(results.frameErrors));
     console.log('the button of the stop :', results.stopExists ? 'there' : 'MISSING', `(hidden: ${results.stopHidden})`);
 
+    // Every card of a tool must be taller than a line: a card that is squeezed into a
+    // line is a card that lost its content.
+    const squeezed = (results.cardHeights ?? []).filter((height) => height < 24);
     const ok = results.logCanScroll
         && results.logOverflowY === 'auto'
         && results.bodyHeight <= results.windowHeight + 2
         && results.composerBottom <= results.windowHeight + 2
         && results.stopExists
         // The page itself must not scroll: the conversation scrolls, the page does not.
-        && results.pageScrolls === false;
+        && results.pageScrolls === false
+        && squeezed.length === 0;
+    if (!ok) {
+        // The page is kept: a layout that is broken must be lookable.
+        await fs.mkdir(path.join(root, 'artifacts'), { recursive: true });
+        await fs.writeFile(path.join(root, 'artifacts', 'panel-layout.html'), await fs.readFile(path.join(work, 'content.html'), 'utf8'), 'utf8');
+        console.log('the page of the check is in artifacts/panel-layout.html');
+    }
     console.log(ok ? 'ok  the layout of the panel is right' : 'FAIL: the layout is broken.');
     process.exitCode = ok ? 0 : 1;
 } catch (error) {

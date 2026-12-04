@@ -645,6 +645,11 @@ export function panelMessageFromEvent(event) {
     if (event.type === 'text.delta') {
         return { type: 'text', text: String(event.text ?? '') };
     }
+    if (event.type === 'text.done') {
+        // The answer of the model is over: the panel renders the whole of it as the
+        // markdown of it.
+        return { type: 'textDone', text: String(event.text ?? '') };
+    }
     if (event.type === 'tool.call.start' || event.type === 'tool.exec.start') {
         const name = String(event.name ?? 'tool');
         return {

@@ -84,6 +84,16 @@ const variables = Object.entries(palette)
     .map(([name, value]) => `--vscode-${name}: ${value};`)
     .join('\n    ');
 
+/** The answer of the agent: markdown, so the panel shows the elements of it. */
+const MARKDOWN = [
+    { type: 'text', text: '## Готово\n\nЯ нашёл причину и починил её. Вот что было не так:\n\n' },
+    { type: 'text', text: '1. Сервер отвечает кадром `unknown_type` на `tools.register`.\n2. Расширение отправляло имя в `hello` не так, как ждёт 0.3.0.\n\n' },
+    { type: 'text', text: '### Что сделано\n\n- добавлен канонический список инструментов\n- добавлены события `tool.call.*`\n- окно дополнения считает сам сервер\n\n' },
+    { type: 'text', text: '```js\nconst ready = await bus.connect(next);\n```\n\n' },
+    { type: 'text', text: '> Проверено на живом сервере: команда ушла в терминал редактора.\n\n' },
+    { type: 'textDone', text: '' },
+];
+
 /** The run that the preview shows. */
 const RUN = [
     { type: 'status', state: 'ready', detail: 'ws://127.0.0.1:8765' },
@@ -117,7 +127,9 @@ const RUN = [
         preview: 'npm test',
     },
     { type: 'log', level: 'info', text: '↑ 12480 · ↓ 312' },
+    ...MARKDOWN,
 ];
+
 
 /** The list of the models of the house, as the server publishes it. */
 const MODELS = {

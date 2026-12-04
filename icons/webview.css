@@ -888,6 +888,18 @@ body.agent-body input {
     background: var(--background);
 }
 
+/*
+ * The parts of the conversation keep their height.
+ *
+ * A flex column **squeezes** its children when the content does not fit: a card of a
+ * tool is shrunk into a line, its arguments land on the card of the next one, and the
+ * conversation turns into a pile of stripes. So nothing in the column may shrink — the
+ * height of a card is the height of its content, and the column scrolls.
+ */
+.agent-log > * {
+    flex: 0 0 auto;
+}
+
 .agent-empty {
     margin: auto;
     text-align: center;
@@ -904,6 +916,126 @@ body.agent-body input {
     line-height: 1.55;
     padding-inline-end: 0.25rem;
 }
+
+/*
+ * The markdown of the answer.
+ *
+ * The answer of the agent is a document: the headings, the lists, the tables and the
+ * code are the way it thinks. So the elements of it get the look of the editor: the
+ * code is a block of its own, the lists have the marks of the theme, and the quotes are
+ * a line on the side.
+ */
+.agent-msg > :first-child { margin-block-start: 0; }
+.agent-msg > :last-child { margin-block-end: 0; }
+
+.agent-msg h1,
+.agent-msg h2,
+.agent-msg h3,
+.agent-msg h4,
+.agent-msg h5,
+.agent-msg h6 {
+    margin: 0.8em 0 0.35em;
+    line-height: 1.3;
+    font-weight: 600;
+}
+
+.agent-msg h1 { font-size: 1.35em; }
+.agent-msg h2 { font-size: 1.2em; }
+.agent-msg h3 { font-size: 1.08em; }
+.agent-msg h4,
+.agent-msg h5,
+.agent-msg h6 { font-size: 1em; opacity: 0.9; }
+
+.agent-msg p { margin: 0.4em 0; }
+
+.agent-msg ul,
+.agent-msg ol {
+    margin: 0.4em 0;
+    padding-inline-start: 1.4em;
+}
+
+.agent-msg li { margin: 0.12em 0; }
+.agent-msg li > ul,
+.agent-msg li > ol { margin: 0.12em 0; }
+
+.agent-msg a {
+    color: var(--accent, #4daafc);
+    text-decoration: none;
+}
+
+.agent-msg a:hover { text-decoration: underline; }
+
+.agent-msg blockquote {
+    margin: 0.5em 0;
+    padding: 0.1em 0 0.1em 0.8em;
+    border-inline-start: 2px solid var(--border);
+    opacity: 0.85;
+}
+
+/*
+ * The code.
+ *
+ * The code of the answer is read, not skimmed: it keeps its lines, it scrolls sideways
+ * when it is long, and it has its own surface.
+ */
+.agent-msg code {
+    font-family: "Fira Code", "Consolas", monospace;
+    font-size: 0.94em;
+    background: var(--code-bg, var(--highlight));
+    border-radius: 0.25rem;
+    padding: 0.1em 0.3em;
+}
+
+.agent-msg pre {
+    margin: 0.5em 0;
+    padding: 0.55em 0.65em;
+    background: var(--code-bg, var(--highlight));
+    border: 1px solid var(--border);
+    border-radius: 0.4rem;
+    overflow-x: auto;
+    white-space: pre;
+    line-height: 1.45;
+}
+
+.agent-msg pre code {
+    background: none;
+    padding: 0;
+    border-radius: 0;
+    font-size: 0.92em;
+}
+
+.agent-msg table {
+    margin: 0.5em 0;
+    border-collapse: collapse;
+    inline-size: 100%;
+    font-size: 0.94em;
+    display: block;
+    overflow-x: auto;
+}
+
+.agent-msg th,
+.agent-msg td {
+    border: 1px solid var(--border);
+    padding: 0.25em 0.5em;
+    text-align: start;
+}
+
+.agent-msg th { background: var(--highlight); font-weight: 600; }
+
+.agent-msg hr {
+    border: none;
+    border-block-start: 1px solid var(--border);
+    margin: 0.7em 0;
+}
+
+.agent-msg img {
+    max-inline-size: 100%;
+    block-size: auto;
+}
+
+.agent-msg strong { font-weight: 600; }
+
+.agent-msg del { opacity: 0.7; }
 
 .agent-msg[data-role="user"] {
     align-self: flex-end;

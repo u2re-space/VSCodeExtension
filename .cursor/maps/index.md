@@ -17,6 +17,7 @@ Do not start with repo-wide Grep. Open one row, then search inside that file.
 | ACP transport (optional) | `src/agent/acp.mjs` |
 | Models of the house | `src/agent/models.mjs` |
 | Attachments of a question | `src/agent/attachments.mjs`, `src/agent/inputs.mjs` |
+| Markdown of the answer | `src/agent/markdown.mjs` |
 | Agent panel HTML / client | `src/agent/html.mjs`, `icons/agent.mjs` |
 | Panel styles / themes | `icons/webview.css` |
 | Panel preview harness | `scripts/preview-agent.mjs` |

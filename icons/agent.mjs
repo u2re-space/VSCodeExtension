@@ -5,6 +5,7 @@ import {
     filesFromDataTransfer,
     textAttachments,
 } from '../src/agent/inputs.mjs';
+import { renderMarkdown } from '../src/agent/markdown.mjs';
 
 const dom = {
     status: document.getElementById('status'),
@@ -122,16 +123,66 @@ const alert = (text) => {
     dom.alerts.textContent = String(text ?? '');
 };
 
-/** The words of the agent. */
+/**
+ * The words of the agent.
+ *
+ * The answer of the agent is **markdown**: the headings, the lists and the code are the
+ * way it thinks. So the text of the agent goes through the markdown parser and lands in
+ * the page as the elements of it.
+ *
+ * The words of the user stay as they are: a user writes plain text, and a message of the
+ * user is a bubble of the conversation, not a document.
+ */
 const message = (role, text) => {
     clearEmpty();
     const row = document.createElement('div');
     row.className = 'agent-msg';
     row.dataset.role = role;
-    row.textContent = text;
+    if (role === 'agent') {
+        // The markdown of the agent. The HTML of it is cleaned by the parser of the
+        // panel — the text of the model is not trusted.
+        row.innerHTML = renderMarkdown(text);
+        // The answer comes in pieces: the markdown of a piece is not the markdown of the
+        // whole. So the pieces are shown as they come, and the last one is rendered
+        // again when the answer is over.
+        row.dataset.raw = String(text ?? '');
+    } else {
+        row.textContent = text;
+    }
     dom.log.appendChild(row);
     scrollDown();
     return row;
+};
+
+/**
+ * The answer of the agent, in pieces.
+ *
+ * The text comes in pieces and the markdown of a piece is not the markdown of the whole:
+ * a list that is cut in the middle is not a list. So the pieces are shown as they come —
+ * as the text — and when the answer is over the whole thing is rendered once.
+ */
+const answerText = (text) => {
+    clearEmpty();
+    if (!state.answer) {
+        state.answer = document.createElement('div');
+        state.answer.className = 'agent-msg';
+        state.answer.dataset.role = 'agent';
+        state.answer.dataset.raw = '';
+        dom.log.appendChild(state.answer);
+    }
+    state.answer.dataset.raw = String(state.answer.dataset.raw ?? '') + String(text ?? '');
+    state.answer.textContent = state.answer.dataset.raw;
+    scrollDown();
+};
+
+/** The answer of the agent is over: the whole of it is rendered as markdown. */
+const answerDone = () => {
+    if (!state.answer) {
+        return;
+    }
+    const raw = String(state.answer.dataset.raw ?? '');
+    state.answer.innerHTML = renderMarkdown(raw);
+    scrollDown();
 };
 
 /**
@@ -588,12 +639,14 @@ window.addEventListener('message', (event) => {
         return;
     }
     if (message_.type === 'text') {
-        clearEmpty();
-        if (!state.answer) {
-            state.answer = message('agent', '');
-        }
-        state.answer.textContent += message_.text;
-        scrollDown();
+        // The answer comes in pieces: the markdown of a piece is not the markdown of the
+        // whole, so the pieces are shown as they come.
+        answerText(message_.text);
+        return;
+    }
+    if (message_.type === 'textDone') {
+        // The answer is over: the whole of it is rendered as markdown.
+        answerDone();
         return;
     }
     if (message_.type === 'user') {

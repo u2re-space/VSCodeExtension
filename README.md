@@ -94,6 +94,21 @@ picks the member of them that fits the work.
 The setting holds the **default** of the choice; the panel changes it for the next
 question without touching the settings.
 
+### The markdown of the answer
+
+The answer of the agent is a **document**: the headings, the lists, the tables and the
+code are the way it thinks. So the text of the answer goes through the markdown parser
+and lands in the page as the elements of it — with the look of the editor: the code is a
+block of its own, the quotes are a line on the side, and the tables have the borders of
+the theme.
+
+The answer comes in pieces, and the markdown of a piece is not the markdown of the whole:
+a list that is cut in the middle is not a list. So the pieces are shown as they come, and
+the whole of the answer is rendered once when it is over (`text.done`).
+
+The **text of the model is not trusted**: the HTML of it is cleaned before it goes into
+the page. A script, an event of a handler and a `javascript:` link do not survive it.
+
 The files of a question come three ways:
 
 | | how |
@@ -290,10 +305,12 @@ node scripts/check-terminal.mjs ws://127.0.0.1:8765 <token>
 node scripts/check-panel-input.mjs
 # the layout of the panel, in a real browser
 node scripts/check-panel-layout.mjs
+# the markdown of the answer, and the safety of the page
+node scripts/check-markdown.mjs
 ```
 
-The last two need a browser: the drop, the paste and the layout happen in the page of the
-panel, and no unit test can show them.
+The last three need a browser: the drop, the paste, the layout and the markdown happen in
+the page of the panel, and no unit test can show them.
 
 The token is the one of the file `serve.json` of the home of the server.
 
