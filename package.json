@@ -571,6 +571,11 @@
                     "default": "ask",
                     "description": "Approval level sent with each agent start frame."
                 },
+                "vext.agent.model": {
+                    "type": "string",
+                    "default": "",
+                    "description": "The model of the agent. Empty takes the model of the house (the setting `model` of the server). Any other name works — the server refuses the models it does not know. The panel may name another one for a run."
+                },
                 "vext.agent.transport": {
                     "type": "string",
                     "scope": "machine",

@@ -114,5 +114,20 @@ export function createMcpClient({ fetchImpl = globalThis.fetch, onStatus = null 
                 .trim();
             return { text, isError: Boolean(result?.isError), raw: result ?? null };
         },
+        /**
+         * Read a resource of the server.
+         *
+         * The server publishes its configuration as `ai-serve://config`: the models, the
+         * groups of them and the families. It is the list of the models the panel shows.
+         *
+         * @param {string} uri
+         * @returns {Promise<string>} the text of the resource
+         */
+        async readResource(uri) {
+            const result = await call('resources/read', { uri: String(uri ?? '') });
+            const contents = Array.isArray(result?.contents) ? result.contents : [];
+            const first = contents.find((item) => item && typeof item.text === 'string');
+            return typeof first?.text === 'string' ? first.text : '';
+        },
     };
 }

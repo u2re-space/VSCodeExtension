@@ -408,17 +408,17 @@ export function toolResultFrame(requestId, result) {
  * The list of the fields of the frame is closed on the side of the server: a field it does
  * not know is an error, not a silence (`validateStart` of the decoder). So the frame
  * carries only what the protocol allows: the command, the prompt, the folder, the mode of
- * the rights and the tools the editor holds.
+ * the rights, the tools the editor holds, the model the user chose and the attachments.
  *
  * The mode of the work is **not** a field of the frame: the bus of the 0.3.0 has no modes
  * — it has the commands `ask`, `run`, `chat` and `image`, and the transport of the panel
  * turns a mode of the interface into one of them.
  *
- * @param {{ command: string, prompt: string, cwd: string, approve: string }} input
+ * @param {{ command: string, prompt: string, cwd: string, approve: string, model?: string, attachments?: object[] }} input
  * @returns {object}
  */
-export function startFrame({ command, prompt, cwd, approve }) {
-    return {
+export function startFrame({ command, prompt, cwd, approve, model, attachments }) {
+    const frame = {
         type: 'start',
         command,
         prompt,
@@ -426,6 +426,23 @@ export function startFrame({ command, prompt, cwd, approve }) {
         approve,
         processing: PROCESSABLE.slice(),
     };
+    // The model of the run: the user chose it in the panel, and the house keeps its own
+    // model when the frame says nothing.
+    if (typeof model === 'string' && model.trim()) {
+        frame.model = model.trim();
+    }
+    // The attachments of the question: the pictures go to `images`, the rest to `files`.
+    // The type of every one of them is decided by the bytes, on the side of the server.
+    const list = Array.isArray(attachments) ? attachments : [];
+    const pictures = list.filter((item) => item?.kind === 'image');
+    const files = list.filter((item) => item?.kind !== 'image');
+    if (pictures.length) {
+        frame.images = pictures.map((item) => ({ name: item.name, mime: item.mime, data: item.data }));
+    }
+    if (files.length) {
+        frame.files = files.map((item) => ({ name: item.name, mime: item.mime, data: item.data }));
+    }
+    return frame;
 }
 
 /**
@@ -435,10 +452,10 @@ export function startFrame({ command, prompt, cwd, approve }) {
  * starts again). A submission that arrives before the server is ready waits: the phase
  * `starting` is the answer of the client.
  *
- * @param {{ command: string, prompt: string, cwd: string, approve: string, phase: any }} input
+ * @param {{ command: string, prompt: string, cwd: string, approve: string, phase: any, model?: string, attachments?: object[] }} input
  * @returns {{ frames: object[] }|{ error: string }}
  */
-export function submissionFrame({ command, prompt, cwd, approve, phase }) {
+export function submissionFrame({ command, prompt, cwd, approve, phase, model, attachments }) {
     if (typeof prompt !== 'string' || prompt.trim() === '') {
         return { error: 'empty' };
     }
@@ -452,7 +469,7 @@ export function submissionFrame({ command, prompt, cwd, approve, phase }) {
     if (typeof cwd !== 'string' || cwd.trim() === '') {
         return { error: 'no-workspace' };
     }
-    const start = startFrame({ command, prompt, cwd, approve });
+    const start = startFrame({ command, prompt, cwd, approve, model, attachments });
     if (running && phase.runId) {
         return { frames: [{ type: 'cancel', runId: phase.runId }, start] };
     }

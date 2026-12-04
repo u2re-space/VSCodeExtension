@@ -8,6 +8,7 @@ const SPRITE = `<span class="ph-sprite" aria-hidden="true"><svg class="ph-sprite
   <symbol id="ph-stop-circle" viewBox="0 0 256 256"><circle cx="128" cy="128" r="96" fill="none" stroke="currentColor" stroke-width="16"></circle><rect x="108" y="108" width="40" height="40" fill="none" stroke="currentColor" stroke-width="16"></rect></symbol>
   <symbol id="ph-x" viewBox="0 0 256 256"><path d="m200 56-144 144M56 56l144 144" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round"></path></symbol>
   <symbol id="ph-paper-plane-tilt" viewBox="0 0 256 256"><path d="m216 40-176 72 64 24 24 64Z" fill="none" stroke="currentColor" stroke-width="16" stroke-linejoin="round"></path><path d="m104 136 112-96" fill="none" stroke="currentColor" stroke-width="16"></path></symbol>
+  <symbol id="ph-paperclip" viewBox="0 0 256 256"><path d="m216 96-88 88a40 40 0 0 1-56-56l96-96a24 24 0 0 1 34 34l-96 96a8 8 0 0 1-12-12l88-88" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"></path></symbol>
   <symbol id="ph-file" viewBox="0 0 256 256"><path d="M160 32v48h48M48 32h112l48 48v144H48Z" fill="none" stroke="currentColor" stroke-width="16" stroke-linejoin="round"></path></symbol>
   <symbol id="ph-pencil-simple" viewBox="0 0 256 256"><path d="m216 40-104 104-48 8 8-48L224 40l-8 8Z" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"></path></symbol>
   <symbol id="ph-terminal-window" viewBox="0 0 256 256"><rect x="24" y="40" width="208" height="176" rx="16" fill="none" stroke="currentColor" stroke-width="16"></rect><path d="m72 104 32 24-32 24M128 160h56" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round"></path></symbol>
@@ -100,11 +101,23 @@ export function agentHtml({ cssHref, scriptHref, nonce, cspSource, theme = 'nati
     <div id="alerts" class="agent-alerts" role="alert" aria-live="assertive" aria-atomic="true"></div>
     <form id="composer" class="agent-composer">
       <div class="agent-modes" role="group" aria-label="Режим работы">${modes}</div>
+      <div id="attachments" class="agent-attachments" hidden aria-label="Вложения"></div>
       <div class="agent-composer-row">
         <label class="agent-sr" for="prompt">Задача агенту</label>
         <textarea id="prompt" rows="1" placeholder="Опишите задачу…" aria-describedby="promptHint"></textarea>
         <span class="agent-sr" id="promptHint">Enter отправляет, Shift+Enter переносит строку.</span>
+        <button class="agent-tool-btn" id="attach" type="button" title="Приложить файл" aria-label="Приложить файл">${icon('paperclip')}</button>
         <button class="agent-send" id="send" type="submit" title="Отправить" aria-label="Отправить">${icon('paper-plane-tilt')}</button>
+      </div>
+      <div class="agent-models" role="group" aria-label="Модели">
+        <label class="agent-model" for="modelAgent">
+          <span class="agent-model-label">Агент</span>
+          <select id="modelAgent" class="agent-select" aria-label="Модель агента"></select>
+        </label>
+        <label class="agent-model" for="modelCompletion">
+          <span class="agent-model-label">Tab</span>
+          <select id="modelCompletion" class="agent-select" aria-label="Модель tab-автодополнения"></select>
+        </label>
       </div>
     </form>
   </div>

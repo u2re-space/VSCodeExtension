@@ -437,6 +437,10 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
                 prompt: input.prompt,
                 cwd: input.cwd,
                 approve: input.approve,
+                // The model the user chose and the attachments of the question: they are
+                // a part of the run, and a run that is continued keeps them.
+                model: input.model,
+                attachments: input.attachments,
             };
             if (!hubReady) {
                 const preview = submissionFrame({ ...stored, phase });

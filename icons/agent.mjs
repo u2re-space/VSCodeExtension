@@ -11,6 +11,10 @@ const dom = {
     cancel: document.getElementById('cancel'),
     reconnect: document.getElementById('reconnect'),
     composer: document.getElementById('composer'),
+    attach: document.getElementById('attach'),
+    attachments: document.getElementById('attachments'),
+    modelAgent: document.getElementById('modelAgent'),
+    modelCompletion: document.getElementById('modelCompletion'),
 };
 
 /** The state of the panel: the words, the cards of the tools and the mode. */
@@ -21,6 +25,10 @@ const state = {
     tools: new Map(),
     /** The text of the answer of the agent, that is still coming. */
     answer: null,
+    /** The attachments of the question: the files the user attached. */
+    attachments: [],
+    /** The models of the house: the agent and the completion. */
+    models: { agent: [], completion: [] },
 };
 
 const TOOL_GLYPH = {
@@ -281,6 +289,94 @@ const setRunning = (running) => {
     dom.send.disabled = false;
 };
 
+/**
+ * The list of the models of the house.
+ *
+ * The list comes from the server: it knows the models, the groups and the families. The
+ * picker shows them, and the choice of the user goes into the next run.
+ */
+const fillModels = (select, list, selected) => {
+    if (!select) {
+        return;
+    }
+    select.textContent = '';
+    const options = Array.isArray(list) ? list : [];
+    // The groups and the families of the house are the shortcuts: the server picks the
+    // member of them that fits the work. They go first, under their own heading.
+    const groups = options.filter((option) => option?.group);
+    const models = options.filter((option) => option && !option.group);
+    const add = (option) => {
+        const item = document.createElement('option');
+        item.value = option.id;
+        item.textContent = option.label || option.id;
+        item.title = option.title || option.id;
+        select.appendChild(item);
+    };
+    if (groups.length) {
+        const heading = document.createElement('option');
+        heading.textContent = '— по выбору сервера —';
+        heading.disabled = true;
+        select.appendChild(heading);
+        for (const option of groups) {
+            add(option);
+        }
+    }
+    if (models.length) {
+        if (groups.length) {
+            const heading = document.createElement('option');
+            heading.textContent = '— конкретные модели —';
+            heading.disabled = true;
+            select.appendChild(heading);
+        }
+        for (const option of models) {
+            add(option);
+        }
+    }
+    // The model of the setting wins: it is the default of the choice.
+    const wanted = selected && options.some((option) => option.id === selected) ? selected : '';
+    if (wanted) {
+        select.value = wanted;
+    }
+    select.disabled = options.length === 0;
+};
+
+/** The attachments of the question: the chips of them. */
+const renderAttachments = () => {
+    if (!dom.attachments) {
+        return;
+    }
+    dom.attachments.textContent = '';
+    dom.attachments.hidden = state.attachments.length === 0;
+    for (const attachment of state.attachments) {
+        const chip = document.createElement('span');
+        chip.className = 'agent-attachment';
+        chip.dataset.kind = attachment.kind || 'file';
+        chip.title = `${attachment.name} — ${attachment.mime}`;
+
+        const name = document.createElement('span');
+        name.className = 'agent-attachment-name';
+        name.textContent = attachment.name;
+
+        const kind = document.createElement('span');
+        kind.className = 'agent-attachment-kind';
+        kind.textContent = attachment.kind === 'image' ? 'картинка' : attachment.kind === 'text' ? 'текст' : 'файл';
+
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'agent-attachment-remove';
+        remove.title = `Убрать ${attachment.name}`;
+        remove.setAttribute('aria-label', `Убрать ${attachment.name}`);
+        remove.textContent = '×';
+        remove.addEventListener('click', () => {
+            state.attachments = state.attachments.filter((item) => item !== attachment);
+            renderAttachments();
+        });
+
+        chip.append(name, kind, remove);
+        dom.attachments.appendChild(chip);
+    }
+};
+
 document.getElementById('reconnect').addEventListener('click', () => {
     vscode.postMessage({ type: 'reconnect' });
 });
@@ -308,16 +404,37 @@ dom.composer.addEventListener('click', (event) => {
 dom.composer.addEventListener('submit', (event) => {
     event.preventDefault();
     const text = dom.prompt.value.trim();
-    if (!text) {
+    if (!text && !state.attachments.length) {
         return;
     }
     const button = dom.composer.querySelector(`.agent-mode[data-mode="${state.mode}"]`);
     const command = button?.dataset.command || 'run';
-    vscode.postMessage({ type: 'start', command, prompt: text });
+    vscode.postMessage({
+        type: 'start',
+        command,
+        prompt: text,
+        // The model of the run: the choice of the user, or the model of the house.
+        model: dom.modelAgent?.value || '',
+        // The attachments of the question: the pictures and the files.
+        attachments: state.attachments.map((item) => ({
+            name: item.name,
+            mime: item.mime,
+            kind: item.kind,
+            data: item.data,
+        })),
+    });
     message('user', text);
     dom.prompt.value = '';
     dom.prompt.style.height = 'auto';
+    state.attachments = [];
+    renderAttachments();
     setRunning(true);
+});
+
+dom.attach?.addEventListener('click', () => {
+    // The dialog is a native one, so it opens in the extension host: the webview asks,
+    // and the host answers with the files.
+    vscode.postMessage({ type: 'attach' });
 });
 
 /** The composer grows with the text, up to the limit of the CSS. */
@@ -336,6 +453,34 @@ dom.prompt.addEventListener('keydown', (event) => {
 window.addEventListener('message', (event) => {
     const message_ = event.data;
     if (!message_ || typeof message_.type !== 'string') {
+        return;
+    }
+    if (message_.type === 'models') {
+        // The list of the house: the agent and the completion have their own models.
+        state.models = {
+            agent: Array.isArray(message_.agent) ? message_.agent : [],
+            completion: Array.isArray(message_.completion) ? message_.completion : [],
+        };
+        fillModels(dom.modelAgent, state.models.agent, message_.selected?.agent);
+        fillModels(dom.modelCompletion, state.models.completion, message_.selected?.completion);
+        return;
+    }
+    if (message_.type === 'attached') {
+        // The files the user attached: their type is decided by the bytes.
+        const added = Array.isArray(message_.attachments) ? message_.attachments : [];
+        for (const attachment of added) {
+            if (!attachment || !attachment.name) {
+                continue;
+            }
+            if (!state.attachments.some((item) => item.name === attachment.name)) {
+                state.attachments.push(attachment);
+            }
+        }
+        renderAttachments();
+        const refused = Array.isArray(message_.refused) ? message_.refused : [];
+        if (refused.length) {
+            alert(`Не удалось прочитать: ${refused.join(', ')}`);
+        }
         return;
     }
     if (message_.type === 'status') {

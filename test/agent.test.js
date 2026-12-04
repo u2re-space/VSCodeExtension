@@ -5,6 +5,7 @@ import path from 'path';
 
 import { agentHtml } from '../src/agent/html.mjs';
 import { createAcpClient } from '../src/agent/acp.mjs';
+import { detectKind, readAttachment } from '../src/agent/attachments.mjs';
 import { approvalKey, createApprovalGate } from '../src/agent/approval.mjs';
 import { createBus } from '../src/agent/bus.mjs';
 import { createCompleteClient, registerAgentCompletion } from '../src/agent/complete.mjs';
@@ -12,6 +13,7 @@ import { createMcpClient } from '../src/agent/mcpclient.mjs';
 import { createMcpServer, startStdioServer } from '../src/agent/mcp.mjs';
 import { createEditorToolProvider } from '../src/agent/mcpproxy.mjs';
 import { mcpServerConfiguration } from '../src/agent/mcpconfig.mjs';
+import { modelNames, modelOptions, readModelCatalog } from '../src/agent/models.mjs';
 import { __agentTest } from '../src/agent/endpoint.mjs';
 import { createWorkspaceIo, executeProcessing, toolNames } from '../src/agent/processing.mjs';
 import { __agentTest as protocolTest } from '../src/agent/protocol.mjs';
@@ -246,6 +248,31 @@ suite('agent protocol', () => {
         assert.strictEqual(busy.frames[1].command, 'ask');
         const image = submissionFrame({ command: 'image', prompt: 'icon', cwd: 'C:\\work', approve: 'ask', phase: 'idle' });
         assert.strictEqual(image.frames[0].command, 'image');
+    });
+
+    test('the run names the model of the user and carries the attachments', () => {
+        const withModel = submissionFrame({
+            command: 'run', prompt: 'fix', cwd: 'C:\\work', approve: 'ask', phase: 'idle',
+            model: 'deepseek/deepseek-v4.1-flash',
+        });
+        assert.strictEqual(withModel.frames[0].model, 'deepseek/deepseek-v4.1-flash');
+        // No model in the frame: the house keeps its own.
+        const without = submissionFrame({ command: 'run', prompt: 'fix', cwd: 'C:\\work', approve: 'ask', phase: 'idle' });
+        assert.strictEqual(without.frames[0].model, undefined);
+        // The attachments: the pictures go to `images`, the rest to `files`.
+        const attached = submissionFrame({
+            command: 'run', prompt: 'look', cwd: 'C:\\work', approve: 'ask', phase: 'idle',
+            attachments: [
+                { name: 'pixel.png', mime: 'image/png', kind: 'image', data: 'AAAA' },
+                { name: 'notes.md', mime: 'text/plain', kind: 'text', data: 'AAAA' },
+            ],
+        });
+        assert.deepStrictEqual(attached.frames[0].images, [{ name: 'pixel.png', mime: 'image/png', data: 'AAAA' }]);
+        assert.deepStrictEqual(attached.frames[0].files, [{ name: 'notes.md', mime: 'text/plain', data: 'AAAA' }]);
+        // No attachments: the fields are not there at all.
+        const bare = submissionFrame({ command: 'run', prompt: 'fix', cwd: 'C:\\work', approve: 'ask', phase: 'idle' });
+        assert.strictEqual(bare.frames[0].images, undefined);
+        assert.strictEqual(bare.frames[0].files, undefined);
     });
 
     test('sends chat follow-ups as input', () => {
@@ -1250,6 +1277,143 @@ suite('agent panel', () => {
     });
 });
 
+suite('agent attachments', () => {
+    const png = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        'base64',
+    );
+
+    test('the bytes decide what a file is', () => {
+        // A picture that came as a binary is a picture: the name of the file is only a
+        // claim, and the bytes are the fact.
+        const picture = detectKind(png, 'application/octet-stream');
+        assert.strictEqual(picture.kind, 'image');
+        assert.strictEqual(picture.mime, 'image/png');
+        const jpeg = detectKind(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00]), '');
+        assert.strictEqual(jpeg.kind, 'image');
+        assert.strictEqual(jpeg.mime, 'image/jpeg');
+        const webp = detectKind(Buffer.concat([
+            Buffer.from([0x52, 0x49, 0x46, 0x46]), Buffer.from([0, 0, 0, 0]),
+            Buffer.from('WEBP'), Buffer.alloc(8),
+        ]), '');
+        assert.strictEqual(webp.kind, 'image');
+        assert.strictEqual(webp.mime, 'image/webp');
+    });
+
+    test('a text is a text, and an SVG is one too', () => {
+        const text = detectKind(Buffer.from('# hello'), '');
+        assert.strictEqual(text.kind, 'text');
+        assert.strictEqual(text.mime, 'text/plain');
+        assert.strictEqual(text.text, '# hello');
+        // The SVG is XML: a model cannot draw from it as an image, so it goes as the
+        // document itself.
+        const svg = detectKind(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'), 'image/svg+xml');
+        assert.strictEqual(svg.kind, 'text');
+        assert.strictEqual(svg.mime, 'image/svg+xml');
+        assert.match(svg.text, /<svg/);
+        const json = detectKind(Buffer.from('{"a":1}'), '');
+        assert.strictEqual(json.kind, 'text');
+        assert.strictEqual(json.mime, 'application/json');
+    });
+
+    test('a binary is a file', () => {
+        const binary = detectKind(Buffer.from([0, 1, 2, 3, 4, 5, 6, 7]), 'application/octet-stream');
+        assert.strictEqual(binary.kind, 'file');
+        assert.strictEqual(binary.mime, 'application/octet-stream');
+    });
+
+    test('a file is read through the API of the editor', async () => {
+        const bytes = png;
+        const vscode = {
+            Uri: { file: (fsPath) => ({ fsPath, scheme: 'file' }) },
+            workspace: {
+                fs: {
+                    async readFile(uri) {
+                        assert.strictEqual(uri.fsPath, 'C:\\work\\pixel.png');
+                        return bytes;
+                    },
+                },
+            },
+        };
+        const attachment = await readAttachment(vscode, 'C:\\work\\pixel.png');
+        assert.strictEqual(attachment.name, 'pixel.png');
+        assert.strictEqual(attachment.kind, 'image');
+        assert.strictEqual(attachment.mime, 'image/png');
+        assert.strictEqual(attachment.bytes, bytes.length);
+        assert.strictEqual(attachment.data, bytes.toString('base64'));
+        // A file that cannot be read is no attachment.
+        assert.strictEqual(await readAttachment(vscode, ''), null);
+    });
+});
+
+suite('agent models', () => {
+    const config = {
+        model: 'minimax/minimax-m3.1-flash',
+        completion: { model: 'deepseek/deepseek-v4.1-flash' },
+        modelGroups: {
+            small: [{ model: 'openai/gpt-6-luna' }, 'anthropic/claude-haiku-5.5'],
+        },
+        modelFamilies: {
+            gemini: ['google/gemini-4-hydrogen'],
+        },
+    };
+
+    test('the list of the agent holds the model of the house and the groups', () => {
+        const names = modelNames(config, 'agent');
+        assert.strictEqual(names[0], 'minimax/minimax-m3.1-flash');
+        assert.ok(names.includes('openai/gpt-6-luna'));
+        assert.ok(names.includes('anthropic/claude-haiku-5.5'));
+        assert.ok(names.includes('google/gemini-4-hydrogen'));
+    });
+
+    test('the list of the completion holds the model of the completion', () => {
+        const names = modelNames(config, 'completion');
+        // The model of the completion comes first: it is the model of the ghost text.
+        assert.strictEqual(names[0], 'deepseek/deepseek-v4.1-flash');
+        assert.ok(names.includes('openai/gpt-6-luna'));
+    });
+
+    test('the groups and the families are the shortcuts of the picker', () => {
+        const options = modelOptions(config, 'agent');
+        // The shortcuts come first: the server picks the member of them that fits.
+        assert.strictEqual(options[0].id, 'group:small');
+        assert.strictEqual(options[0].group, true);
+        assert.match(options[0].label, /группа: small/);
+        assert.ok(options.some((option) => option.id === 'family:gemini' && option.group === true));
+        // And the concrete models after them.
+        const model = options.find((option) => option.id === 'minimax/minimax-m3.1-flash');
+        assert.strictEqual(model.group, false);
+    });
+
+    test('the label of a model is the name without the vendor', () => {
+        const options = modelOptions(config, 'agent');
+        const deepseek = options.find((option) => option.id === 'minimax/minimax-m3.1-flash');
+        assert.strictEqual(deepseek.label, 'minimax-m3.1-flash');
+        assert.strictEqual(deepseek.title, 'minimax/minimax-m3.1-flash');
+    });
+
+    test('the catalog is read from the configuration of the server', async () => {
+        const client = {
+            async readResource(uri) {
+                assert.strictEqual(uri, 'ai-serve://config');
+                return JSON.stringify(config);
+            },
+        };
+        const catalog = await readModelCatalog(client);
+        assert.strictEqual(catalog.model, 'minimax/minimax-m3.1-flash');
+        assert.ok(catalog.agent.some((option) => option.id === 'openai/gpt-6-luna'));
+        assert.ok(catalog.completion.some((option) => option.id === 'deepseek/deepseek-v4.1-flash'));
+        // A server that says nothing gives an empty list, not an error.
+        const broken = await readModelCatalog({
+            async readResource() { return 'not json'; },
+        });
+        assert.deepStrictEqual(broken.agent, []);
+        assert.deepStrictEqual(broken.completion, []);
+        const none = await readModelCatalog(null);
+        assert.deepStrictEqual(none.agent, []);
+    });
+});
+
 suite('agent settings', () => {
     test('reads defaults and spawn inputs', () => {
         const values = new Map([
@@ -1294,6 +1458,15 @@ suite('agent settings', () => {
         assert.strictEqual(settings.completionModel, 'some/new-model-v2');
         const group = readAgentSettings((key) => (key === 'vext.agent.completion.model' ? 'group:small' : undefined));
         assert.strictEqual(group.completionModel, 'group:small');
+    });
+
+    test('the model of the agent is empty by default', () => {
+        // Empty means the model of the house: the server picks it, and the panel may
+        // name another one for a run.
+        const empty = readAgentSettings(() => undefined);
+        assert.strictEqual(empty.model, '');
+        const named = readAgentSettings((key) => (key === 'vext.agent.model' ? 'deepseek/deepseek-v4.1-flash' : undefined));
+        assert.strictEqual(named.model, 'deepseek/deepseek-v4.1-flash');
     });
 
     test('tries the package first and the monolith after', () => {

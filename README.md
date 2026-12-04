@@ -83,6 +83,30 @@ A server of the version `0.2` does not know the frame `tools.register`: the exte
 takes the refusal of the server and goes on working — the tools of the editor are simply
 not published to that server.
 
+### The models and the attachments
+
+The panel shows two pickers — the model of the agent and the model of the completion —
+and the list of them comes from the **server**: the editor reads the configuration of the
+house over the MCP route (`ai-serve://config`), so the list is never out of date. The
+groups (`group:small`) and the families (`family:gemini`) are the shortcuts: the server
+picks the member of them that fits the work.
+
+The setting holds the **default** of the choice; the panel changes it for the next
+question without touching the settings.
+
+The files of a question are attached with the paperclip. They may be anywhere — the
+workspace is the usual place, but not the only one — and their type is decided by the
+**bytes**, not by the name of the file:
+
+| | what it is | what the model gets |
+|---|---|---|
+| a picture | PNG, JPEG, WebP, GIF | the image itself — the model sees it |
+| a text | SVG, HTML, JSON, any text | the document, in its own block of text |
+| a file | everything else | a note: the name, the type and the size |
+
+The **SVG is a text**: it is XML, and a model cannot draw from an SVG given as an image —
+it has no raster there. The document itself is what the model needs.
+
 ### The rights of the tools
 
 The server of the version `0.3` asks the user for a tool only when the **server** runs
@@ -115,6 +139,7 @@ The reading tools never ask: the files of the workspace are read freely.
 | `vext.agent.openaiApiKey` | empty | `OPENAI_API_KEY` for a server this extension starts. |
 | `vext.agent.completion.enabled` | `true` | The ghost text of the completion. |
 | `vext.agent.completion.debounceMs` | `350` | The wait after the last edit before the request of the completion. |
+| `vext.agent.model` | empty | The model of the agent. Empty takes the model of the house (`model` in the config of the server). Any other name works — the server refuses the models it does not know. |
 | `vext.agent.completion.model` | `deepseek/deepseek-v4.1-flash` | The model of the ghost text. It is **separate** from the model of the agent: the completion is a small action, the agent does the work. Any name works — the server refuses the models it does not know. A group (`group:small`) or a family (`family:gemini`) lets the server pick the member that fits the work. |
 
 The model of the agent is the setting of the server (`model` in `~/.ai-serve/config.json`),
@@ -241,6 +266,10 @@ node scripts/check-server.mjs ws://127.0.0.1:8765 <token>
 node scripts/check-complete.mjs ws://127.0.0.1:8765 <token>
 # the model of the frame reaches the bridge
 node scripts/check-completion-model.mjs ws://127.0.0.1:8765 <token>
+# the catalog of the models, as the panel reads it
+node scripts/check-models.mjs ws://127.0.0.1:8765 <token>
+# the model and the attachment of a run
+node scripts/check-model-attachments.mjs ws://127.0.0.1:8765 <token>
 ```
 
 The token is the one of the file `serve.json` of the home of the server.

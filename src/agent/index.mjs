@@ -1,10 +1,12 @@
 import vscodeAPI from '../imports/api.ts';
 import { createAcpClient } from './acp.mjs';
+import { ATTACHMENT_LIMIT, readAttachment } from './attachments.mjs';
 import { createApprovalGate } from './approval.mjs';
 import { createBus } from './bus.mjs';
 import { createCompleteClient, registerAgentCompletion } from './complete.mjs';
 import { createMcpClient } from './mcpclient.mjs';
 import { mcpServerConfiguration } from './mcpconfig.mjs';
+import { readModelCatalog } from './models.mjs';
 import { createWorkspaceIo, executeProcessing } from './processing.mjs';
 import { agentHome, homeDirectories, loadFirstServeRecord, pidAlive, resolveEndpoint } from './endpoint.mjs';
 import { AgentViewProvider } from './panel.mjs';
@@ -383,6 +385,52 @@ export async function agent(context) {
 
     const output = vscode.window.createOutputChannel('U2RE Agent');
     context.subscriptions.push(output);
+
+    /**
+     * The catalog of the models, read from the server.
+     *
+     * The list is the one of the house: the MCP server of the package publishes its
+     * configuration, and the models, the groups and the families are in it. So the panel
+     * never shows a model that the server does not know.
+     *
+     * @returns {Promise<{ agent: object[], completion: object[], model: string|null }>}
+     */
+    const modelCatalog = async () => {
+        const next = endpoint ?? await currentEndpoint();
+        if (!next?.mcp) {
+            return { agent: [], completion: [], model: null };
+        }
+        mcp.connect({ url: next.mcp, token: next.token });
+        return await readModelCatalog(mcp);
+    };
+
+    /**
+     * The attachments of the question.
+     *
+     * The files come from the disk, so they may be anywhere: the user may attach a file
+     * of the workspace and a file from anywhere else. The type of every one of them is
+     * decided by the bytes.
+     *
+     * @param {string[]} paths the paths of the files
+     * @returns {Promise<{ added: object[], refused: string[] }>}
+     */
+    const readAttachments = async (paths) => {
+        const added = [];
+        const refused = [];
+        for (const path of Array.isArray(paths) ? paths : []) {
+            const attachment = await readAttachment(vscode, path);
+            if (!attachment) {
+                refused.push(String(path ?? ''));
+                continue;
+            }
+            if (attachment.bytes > ATTACHMENT_LIMIT) {
+                refused.push(attachment.name);
+                continue;
+            }
+            added.push(attachment);
+        }
+        return { added, refused };
+    };
 
     /**
      * Show the tools of the server and call one of them.
@@ -801,6 +849,51 @@ export async function agent(context) {
             if (message.type === 'ready') {
                 showStop();
                 await ensureTransport();
+                // The catalog of the models: the panel shows the list of the house.
+                const catalog = await modelCatalog();
+                post({
+                    type: 'models',
+                    agent: catalog.agent,
+                    completion: catalog.completion,
+                    // The choices of the user: the setting is the default, the panel
+                    // changes it for the next question.
+                    selected: {
+                        agent: settingsOf().model,
+                        completion: settingsOf().completionModel,
+                    },
+                });
+                return;
+            }
+            if (message.type === 'models') {
+                // The panel asks for the list again: the server may know more now.
+                const catalog = await modelCatalog();
+                post({
+                    type: 'models',
+                    agent: catalog.agent,
+                    completion: catalog.completion,
+                    selected: {
+                        agent: settingsOf().model,
+                        completion: settingsOf().completionModel,
+                    },
+                });
+                return;
+            }
+            if (message.type === 'attach') {
+                // The dialog is a native one, so it opens in the host of the editor: the
+                // files may be anywhere — the workspace is the usual place, but not the
+                // only one.
+                const picked = await vscode.window.showOpenDialog({
+                    canSelectMany: true,
+                    openLabel: 'Приложить',
+                    title: 'Файлы для агента',
+                });
+                const paths = Array.isArray(picked) ? picked.map((uri) => uri.fsPath) : [];
+                if (!paths.length) {
+                    return;
+                }
+                // The files are read, and their type is decided by the bytes.
+                const { added, refused } = await readAttachments(paths);
+                post({ type: 'attached', attachments: added, refused });
                 return;
             }
             if (message.type === 'reconnect') {
@@ -865,6 +958,13 @@ export async function agent(context) {
                     prompt: message.prompt,
                     cwd,
                     approve: settingsOf().approve,
+                    // The model the user chose for this run: the setting is the default,
+                    // and the panel changes it for the next question.
+                    model: typeof message.model === 'string' && message.model.trim()
+                        ? message.model.trim()
+                        : settingsOf().model,
+                    // The attachments of the question: the pictures and the files.
+                    attachments: Array.isArray(message.attachments) ? message.attachments : [],
                 });
                 if (result && typeof result.then === 'function') {
                     reportSubmit(await result);

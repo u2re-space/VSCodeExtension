@@ -117,9 +117,44 @@ const RUN = [
     { type: 'log', level: 'info', text: '↑ 12480 · ↓ 312' },
 ];
 
+/** The list of the models of the house, as the server publishes it. */
+const MODELS = {
+    type: 'models',
+    agent: [
+        { id: 'group:small', label: 'группа: small', title: 'The group of the house: the server picks the member of it', group: true },
+        { id: 'family:gemini', label: 'семейство: gemini', title: 'The family of the house: the server picks the member of it', group: true },
+        { id: 'minimax/minimax-m3.1-flash', label: 'minimax-m3.1-flash', title: 'minimax/minimax-m3.1-flash', group: false },
+        { id: 'openai/gpt-6-luna', label: 'gpt-6-luna', title: 'openai/gpt-6-luna', group: false },
+        { id: 'anthropic/claude-haiku-5.5', label: 'claude-haiku-5.5', title: 'anthropic/claude-haiku-5.5', group: false },
+        { id: 'google/gemini-3.8-flash', label: 'gemini-3.8-flash', title: 'google/gemini-3.8-flash', group: false },
+        { id: 'z-ai/glm-5.3-flashx', label: 'glm-5.3-flashx', title: 'z-ai/glm-5.3-flashx', group: false },
+        { id: 'deepseek/deepseek-v4.1-flash', label: 'deepseek-v4.1-flash', title: 'deepseek/deepseek-v4.1-flash', group: false },
+    ],
+    completion: [
+        { id: 'group:small', label: 'группа: small', title: 'The group of the house', group: true },
+        { id: 'deepseek/deepseek-v4.1-flash', label: 'deepseek-v4.1-flash', title: 'deepseek/deepseek-v4.1-flash', group: false },
+        { id: 'minimax/minimax-m3.1-flash', label: 'minimax-m3.1-flash', title: 'minimax/minimax-m3.1-flash', group: false },
+    ],
+    selected: { agent: '', completion: 'deepseek/deepseek-v4.1-flash' },
+};
+
+/** The attachments of the question: the files the user attached. */
+const ATTACHED = {
+    type: 'attached',
+    attachments: [
+        { name: 'screenshot.png', mime: 'image/png', kind: 'image', data: '' },
+        { name: 'notes.md', mime: 'text/plain', kind: 'text', data: '' },
+        { name: 'archive.bin', mime: 'application/octet-stream', kind: 'file', data: '' },
+    ],
+    refused: [],
+};
+
 const driver = `
 window.__drive = (message) => {
     if (message.type !== 'ready') { return; }
+    // The list of the models comes first: the panel shows it before the run.
+    window.postMessage(${JSON.stringify(MODELS)}, '*');
+    window.postMessage(${JSON.stringify(ATTACHED)}, '*');
     const run = ${JSON.stringify(RUN)};
     let index = 0;
     const tick = () => {

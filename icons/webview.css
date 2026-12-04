@@ -1145,6 +1145,115 @@ body.agent-body input {
     block-size: 0.85rem;
 }
 
+/* --- the attachments of the question ---------------------------------------- */
+
+.agent-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    align-items: center;
+}
+
+.agent-attachment {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    max-inline-size: 100%;
+    border: 1px solid var(--border);
+    border-radius: 0.35rem;
+    padding: 0.15rem 0.25rem 0.15rem 0.45rem;
+    font-size: 0.8em;
+    background: var(--code-bg, var(--highlight));
+}
+
+.agent-attachment[data-kind="image"] { border-color: color-mix(in srgb, var(--accent, #4daafc) 45%, var(--border)); }
+.agent-attachment[data-kind="text"] { border-color: color-mix(in srgb, var(--success, #73c991) 40%, var(--border)); }
+
+.agent-attachment-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-inline-size: 12rem;
+}
+
+.agent-attachment-kind {
+    opacity: 0.6;
+    font-size: 0.92em;
+    white-space: nowrap;
+}
+
+.agent-attachment-remove {
+    inline-size: 1.1rem;
+    block-size: 1.1rem;
+    min-inline-size: 0;
+    min-block-size: 0;
+    aspect-ratio: auto;
+    border: none;
+    border-radius: 0.25rem;
+    background: transparent;
+    color: var(--foreground);
+    opacity: 0.55;
+    padding: 0;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.agent-attachment-remove:hover {
+    opacity: 1;
+    background: var(--button-hover);
+}
+
+/* --- the models ------------------------------------------------------------ */
+
+.agent-models {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+}
+
+.agent-model {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.78em;
+    opacity: 0.85;
+    min-inline-size: 0;
+}
+
+.agent-model-label {
+    opacity: 0.6;
+    white-space: nowrap;
+}
+
+/*
+ * The picker of the model.
+ *
+ * The list comes from the server, so it is never out of date. The select is the native
+ * one of the platform: the keyboard, the screen reader and the wheel of the mouse work
+ * with it as they do with any other.
+ */
+.agent-select {
+    background: var(--input-bg, var(--button-bg));
+    color: var(--input-fg, var(--foreground));
+    border: 1px solid var(--border);
+    border-radius: 0.35rem;
+    font: inherit;
+    font-size: 0.95em;
+    padding: 0.15rem 0.3rem;
+    max-inline-size: 14rem;
+    min-inline-size: 0;
+    cursor: pointer;
+}
+
+.agent-select:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
 /* --- the buttons of the header --------------------------------------------- */
 
 .agent-actions {
@@ -1159,7 +1268,8 @@ body.agent-body input {
  * growing the icon.
  */
 .agent-actions button,
-.agent-send {
+.agent-send,
+.agent-tool-btn {
     min-inline-size: 1.5rem;
     min-block-size: 1.5rem;
     inline-size: 1.8rem;
@@ -1173,6 +1283,16 @@ body.agent-body input {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+}
+
+/* The button of the attachment: it lives in the composer, next to the field. */
+.agent-tool-btn {
+    flex: 0 0 auto;
+    align-self: flex-end;
+}
+
+.agent-tool-btn:hover {
+    background: var(--button-hover);
 }
 
 .agent-actions button:hover {

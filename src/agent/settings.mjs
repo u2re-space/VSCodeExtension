@@ -67,17 +67,21 @@ export function readAgentSettings(get) {
     const parsedDebounce = typeof debounceValue === 'number' && Number.isFinite(debounceValue) && debounceValue >= 0 ? debounceValue : 350;
     const debounceMs = Math.max(50, parsedDebounce);
     const approveValue = get('vext.agent.approve');
-    const modelValue = get('vext.agent.completion.model');
+    const completionValue = get('vext.agent.completion.model');
     // The model of the completion is any text: the server knows the models of its
     // gateways, and the editor has no reason to refuse a name it does not know.
-    const completionModel = typeof modelValue === 'string' && modelValue.trim()
-        ? modelValue.trim()
+    const completionModel = typeof completionValue === 'string' && completionValue.trim()
+        ? completionValue.trim()
         : DEFAULT_COMPLETION_MODEL;
     const serverValue = get('vext.agent.server');
     const commandValue = typeof get('vext.agent.command') === 'string' ? get('vext.agent.command').trim() : '';
     const themeValue = get('vext.agent.panel.theme');
     const policyValue = get('vext.agent.panel.approval');
     const transportValue = get('vext.agent.transport');
+    const agentValue = get('vext.agent.model');
+    // The model of the agent: empty means the model of the house — the server picks it,
+    // and the panel may name another one for a run.
+    const model = typeof agentValue === 'string' && agentValue.trim() ? agentValue.trim() : '';
     return {
         port,
         token: typeof get('vext.agent.token') === 'string' ? get('vext.agent.token') : '',
@@ -92,6 +96,8 @@ export function readAgentSettings(get) {
         completionEnabled: get('vext.agent.completion.enabled') !== false,
         debounceMs,
         completionModel,
+        // The model of the agent: empty means the model of the house.
+        model,
         // The theme of the panel: `native` follows the theme of the editor.
         theme: PANEL_THEMES.has(themeValue) ? themeValue : 'native',
         // The rights of the tools the editor holds for itself.
