@@ -71,14 +71,45 @@ async function main() {
 		],
 	});
 
+	//
+	// The bundle of the panel of the agent.
+	//
+	// The panel is a page of a webview: it runs in the browser, not in the host of the
+	// editor. So the bundle is a browser one — no Node.js, no API of the editor — and it
+	// goes to `dist/` beside the other bundles.
+	//
+	// The script of the panel lives in `icons/` and imports the helpers of `src/`: the
+	// `src/` tree is not shipped with the extension, so the import has to be bundled.
+	//
+	const panel = await esbuild.context({
+		entryPoints: [
+			'icons/agent.mjs'
+		],
+		bundle: true,
+		format: 'esm',
+		minify: production,
+		sourcemap: production ? false : true,
+		sourcesContent: true,
+		platform: 'browser',
+		outfile: 'dist/agent-panel.mjs',
+		logLevel: 'silent',
+		plugins: [
+			/* add to the end of plugins array */
+			esbuildProblemMatcherPlugin,
+		],
+	});
+
 	if (watch) {
 		await extension.watch();
 		await mcp.watch();
+		await panel.watch();
 	} else {
 		await extension.rebuild();
 		await extension.dispose();
 		await mcp.rebuild();
 		await mcp.dispose();
+		await panel.rebuild();
+		await panel.dispose();
 	}
 }
 

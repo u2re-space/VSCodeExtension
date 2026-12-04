@@ -2038,6 +2038,116 @@ suite('agent processing', () => {
         assert.strictEqual(ran.summary, 'exit code 0');
     });
 
+    test('waits for the command to really finish', async () => {
+        // The command of a real terminal ends **seconds** later: the event of the editor
+        // comes in a macrotask, not in a microtask. A wait that gives up in a microtask
+        // reports every command as timed out, and the work of the agent is lost.
+        let execution = null;
+        let endListener = null;
+        let integrationListener = null;
+        let theTerminal = null;
+        const vscode = {
+            Uri: {
+                file: (file) => ({ fsPath: file, scheme: 'file' }),
+                joinPath: (base, ...parts) => ({ fsPath: [base.fsPath, ...parts].join('/'), scheme: base.scheme }),
+            },
+            workspace: {
+                workspaceFolders: [{ uri: { scheme: 'file', fsPath: 'C:\\work-wait' } }],
+                textDocuments: [],
+                fs: { stat: async () => ({ type: 2, size: 0 }) },
+            },
+            window: {
+                createTerminal() {
+                    // The shell of the terminal is not ready the moment it is made: the
+                    // integration comes later.
+                    theTerminal = { shellIntegration: undefined, dispose() {} };
+                    return theTerminal;
+                },
+                onDidChangeTerminalShellIntegration(listener) {
+                    integrationListener = listener;
+                    return { dispose() {} };
+                },
+                onDidEndTerminalShellExecution(listener) {
+                    endListener = listener;
+                    return { dispose() {} };
+                },
+            },
+        };
+        const io = createWorkspaceIo(vscode, 'C:\\work-wait');
+        const running = executeProcessing({
+            name: 'run_command', args: { command: 'echo hi', shell: 'cmd', cwd: null, timeout_seconds: 5, reason: 'test' },
+        }, io);
+
+        // The integration of the shell arrives — in a macrotask, as it does in the
+        // editor.
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.ok(integrationListener, 'the editor must announce the integration of the shell');
+        theTerminal.shellIntegration = {
+            executeCommand(line) {
+                execution = {
+                    line,
+                    read: async function* read() {
+                        yield 'hi\n';
+                    },
+                };
+                // The command ends in a macrotask: the shell of the editor needs
+                // real time to run it.
+                setTimeout(() => endListener?.({ execution, exitCode: 0 }), 30);
+                return execution;
+            },
+        };
+        integrationListener({ terminal: theTerminal, shellIntegration: theTerminal.shellIntegration });
+
+        const ran = await running;
+        assert.match(execution.line, /echo hi/);
+        // The command is not a timeout and not a cancellation: it ended with its own
+        // code, and the output of it came back.
+        assert.doesNotMatch(ran.summary, /таймаут/);
+        assert.doesNotMatch(ran.summary, /отменена/);
+        assert.strictEqual(ran.summary, 'exit code 0');
+        assert.match(ran.output, /hi/);
+    });
+
+    test('the terminal of the agent is visible', async () => {
+        // A hidden terminal breaks the integration of the shell: the `executeCommand`
+        // needs a shell that is really running.
+        let created = null;
+        const vscode = {
+            Uri: {
+                file: (file) => ({ fsPath: file, scheme: 'file' }),
+                joinPath: (base, ...parts) => ({ fsPath: [base.fsPath, ...parts].join('/'), scheme: base.scheme }),
+            },
+            workspace: {
+                workspaceFolders: [{ uri: { scheme: 'file', fsPath: 'C:\\work-visible' } }],
+                textDocuments: [],
+                fs: { stat: async () => ({ type: 2, size: 0 }) },
+            },
+            window: {
+                createTerminal(options) {
+                    created = options;
+                    return {
+                        shellIntegration: {
+                            executeCommand() {
+                                const execution = { read: async function* read() { yield ''; } };
+                                return execution;
+                            },
+                        },
+                        dispose() {},
+                    };
+                },
+                onDidEndTerminalShellExecution() {
+                    return { dispose() {} };
+                },
+            },
+        };
+        const io = createWorkspaceIo(vscode, 'C:\\work-visible');
+        await executeProcessing({
+            name: 'run_command', args: { command: 'echo hi', shell: 'cmd', cwd: null, timeout_seconds: 1, reason: 'test' },
+        }, io);
+        assert.ok(created, 'the terminal must be made');
+        assert.notStrictEqual(created.hideFromUser, true, 'the terminal of the agent must be visible');
+    });
+
     test('copies a file and refuses a copy into itself', async () => {
         const dir = temp();
         try {

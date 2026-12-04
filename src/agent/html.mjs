@@ -93,7 +93,7 @@ export function agentHtml({ cssHref, scriptHref, nonce, cspSource, theme = 'nati
       </div>
       <div class="agent-actions">
         <button id="reconnect" type="button" title="Переподключить" aria-label="Переподключить">${icon('arrow-clockwise')}</button>
-        <button id="stop" type="button" title="Остановить агента" aria-label="Остановить агента" hidden>${icon('stop-circle')}</button>
+        <button id="stop" type="button" title="Остановить сервер агента" aria-label="Остановить сервер агента">${icon('stop-circle')}</button>
         <button id="cancel" type="button" title="Отменить текущий запуск" aria-label="Отменить текущий запуск">${icon('x')}</button>
       </div>
     </header>

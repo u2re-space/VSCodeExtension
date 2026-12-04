@@ -241,8 +241,15 @@ export async function agent(context) {
         }
     };
 
+    /**
+     * The button of the stop.
+     *
+     * The server is stopped whatever started it: the user asked for the button, and the
+     * button is the way to stop the work. A server that the extension did not start is
+     * stopped by its pid — the same way the extension stops its own.
+     */
     const showStop = () => {
-        post({ type: 'stopVisible', visible: ownPid !== null });
+        post({ type: 'stopVisible', visible: true });
     };
 
     const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
@@ -915,19 +922,21 @@ export async function agent(context) {
                 if (spawnWatch) {
                     spawnWatch.on = false;
                 }
-                const ownedPid = ownPid;
                 const proc = child;
                 child = null;
                 try {
                     const record = await loadFirstServeRecord(vscode, homeDirectories());
                     const livePid = record && pidAlive(record.pid) ? record.pid : null;
-                    if (shouldKillSpawnedPid({ ownPid: ownedPid, livePid })) {
+                    // The server is stopped whatever started it. The extension stops the
+                    // process of its own by its handle; a server that someone else
+                    // started is stopped by its pid — the record of `serve.json` names it.
+                    if (livePid !== null) {
                         await endPid(vscode, livePid);
                     }
                     if (proc) {
                         const childPid = positivePid(proc.pid);
                         const killingLive = childPid !== null && childPid === livePid;
-                        if (!killingLive || shouldKillSpawnedPid({ ownPid: ownedPid, livePid })) {
+                        if (!killingLive) {
                             killHandle(proc);
                         }
                     }

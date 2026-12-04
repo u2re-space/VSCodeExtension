@@ -746,8 +746,29 @@ button:last-child, .actions-container button:last-child {
    the theme of the editor without a line of code here.
    ========================================================================== */
 
+/*
+ * The page of the agent.
+ *
+ * The panel is a column of three parts: the header, the conversation and the composer.
+ * The conversation is the only part that scrolls, so **the height of the page is the
+ * height of the panel** and not the height of the content.
+ *
+ * The shared styles of the manager let the page grow with the content (`min-block-size`
+ * of the html and `block-size: max-content` of the body). In the panel that means the
+ * whole page scrolls and the conversation never does — so the height of the chain is
+ * pinned here: the html is the height of the panel, the body is the height of the html,
+ * and the shell is the height of the body.
+ */
+html:has(body.agent-body) {
+    block-size: 100%;
+    min-block-size: 0;
+    overflow: hidden;
+}
+
 body.agent-body {
-    block-size: 100dvh;
+    block-size: 100%;
+    min-block-size: 0;
+    max-block-size: 100%;
     overflow: hidden;
     box-sizing: border-box;
     background: var(--background);
@@ -756,6 +777,8 @@ body.agent-body {
     font-size: var(--font-size, 13px);
     padding: 0;
     gap: 0;
+    display: flex;
+    flex-direction: column;
 }
 
 body.agent-body .agent-shell,
@@ -851,10 +874,13 @@ body.agent-body input {
 /* --- the conversation ------------------------------------------------------ */
 
 .agent-log {
+    /* The conversation is the only part of the panel that scrolls. */
     flex: 1 1 auto;
     min-block-size: 0;
+    max-block-size: 100%;
     overflow-y: auto;
     overflow-x: hidden;
+    overscroll-behavior: contain;
     padding: 0.75rem;
     display: flex;
     flex-direction: column;
@@ -1143,6 +1169,37 @@ body.agent-body input {
 .agent-mode .ph-icon {
     inline-size: 0.85rem;
     block-size: 0.85rem;
+}
+
+/*
+ * The drop of a file.
+ *
+ * The panel shows that it takes the file: the border of the composer lights up, and a
+ * note says what happens. The note is for the eyes of the user — the drop itself is
+ * silent, and the file lands in the attachments.
+ */
+body.is-dropping .agent-composer-row {
+    border-color: var(--accent, #4daafc);
+    box-shadow: 0 0 0 1px var(--accent, #4daafc);
+}
+
+body.is-dropping .agent-composer::before {
+    content: "Отпустите файл — он станет вложением";
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.85em;
+    background: color-mix(in srgb, var(--background) 88%, transparent);
+    color: var(--foreground);
+    border-radius: 0.5rem;
+    pointer-events: none;
+    z-index: 4;
+}
+
+.agent-composer {
+    position: relative;
 }
 
 /* --- the attachments of the question ---------------------------------------- */

@@ -94,9 +94,18 @@ picks the member of them that fits the work.
 The setting holds the **default** of the choice; the panel changes it for the next
 question without touching the settings.
 
-The files of a question are attached with the paperclip. They may be anywhere — the
-workspace is the usual place, but not the only one — and their type is decided by the
-**bytes**, not by the name of the file:
+The files of a question come three ways:
+
+| | how |
+|---|---|
+| the **dialog** | the paperclip opens the native dialog of the editor — any file of the disk |
+| the **drop** | a file dragged into the panel |
+| the **paste** | the clipboard: a picture, a file, a **data URL** (`data:image/png;base64,…`) or the **bare base64** of a picture |
+
+The drop and the paste happen in the page of the panel, so the page owns the bytes — the
+editor does not see them.
+
+Their type is decided by the **bytes**, not by the name of the file:
 
 | | what it is | what the model gets |
 |---|---|---|
@@ -107,12 +116,17 @@ workspace is the usual place, but not the only one — and their type is decided
 The **SVG is a text**: it is XML, and a model cannot draw from an SVG given as an image —
 it has no raster there. The document itself is what the model needs.
 
-### The rights of the tools
+### The terminal and the rights of the tools
 
-The server of the version `0.3` asks the user for a tool only when the **server** runs
-it: a client that holds a tool runs it itself, and the server trusts the client. So the
-**editor** asks — the panel shows the card of the question, and the answer is remembered
-for the tool and its category.
+The editor holds the tool `run_command` for itself: the model asks for it, and the
+editor runs it in the **terminal of the editor** — the commands are visible, and the
+output of them comes back to the model.
+
+The terminal is not hidden: a hidden terminal breaks the integration of the shell, and
+the `executeCommand` of it needs a shell that is really running.
+
+The rights of the tools are asked by the editor: the server of the 0.3.0 asks the user
+only when the **server** runs the tool, and a client that holds a tool runs it itself.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -270,7 +284,16 @@ node scripts/check-completion-model.mjs ws://127.0.0.1:8765 <token>
 node scripts/check-models.mjs ws://127.0.0.1:8765 <token>
 # the model and the attachment of a run
 node scripts/check-model-attachments.mjs ws://127.0.0.1:8765 <token>
+# the command of the model goes through the terminal of the editor
+node scripts/check-terminal.mjs ws://127.0.0.1:8765 <token>
+# the drop and the paste of the panel, in a real browser
+node scripts/check-panel-input.mjs
+# the layout of the panel, in a real browser
+node scripts/check-panel-layout.mjs
 ```
+
+The last two need a browser: the drop, the paste and the layout happen in the page of the
+panel, and no unit test can show them.
 
 The token is the one of the file `serve.json` of the home of the server.
 

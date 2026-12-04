@@ -33,6 +33,7 @@
     "files": [
         "dist/extension.mjs",
         "dist/agent-mcp.mjs",
+        "dist/agent-panel.mjs",
         "icons/**",
         "assets/**",
         "modules/**",

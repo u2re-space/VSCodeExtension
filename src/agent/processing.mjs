@@ -7,6 +7,8 @@ const LIST_LIMIT = 400;
 const SEARCH_LIMIT = 60;
 const OUTPUT_LIMIT = 64 * 1024;
 const COMMAND_TIMEOUT = 180_000;
+/** How long the shell of the terminal may take to become ready. */
+const SHELL_WAIT = 15_000;
 const FILE = 1;
 const DIRECTORY = 2;
 const SYMLINK = 64;
@@ -383,17 +385,33 @@ function cleanOutput(text) {
         .replaceAll(/\u001b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g, '');
 }
 
+/**
+ * Wait for the integration of the shell of the terminal.
+ *
+ * The integration comes when the shell of the terminal is ready — it is not there the
+ * moment the terminal is made. So the wait is a **timer**, and the event of the editor
+ * ends it earlier.
+ *
+ * @param {object} vscode
+ * @param {object} terminal
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<object>} the integration of the shell
+ */
 function waitForShell(vscode, terminal, signal) {
     if (terminal.shellIntegration) {
         return Promise.resolve(terminal.shellIntegration);
     }
     return new Promise((resolve, reject) => {
         let subscription = { dispose() {} };
-        const timer = queueMicrotask?.(() => {
-            subscription.dispose();
-            reject(new Error('Интеграция терминала не включилась.'));
-        });
+        let settled = false;
+        const timer = setTimeout(() => {
+            finish(new Error('Интеграция терминала не включилась.'));
+        }, SHELL_WAIT);
         const finish = (error, integration) => {
+            if (settled) {
+                return;
+            }
+            settled = true;
             clearTimeout(timer);
             subscription.dispose();
             signal?.removeEventListener('abort', onAbort);
@@ -421,21 +439,36 @@ function waitForShell(vscode, terminal, signal) {
     });
 }
 
+/**
+ * Wait for the end of the execution of a command.
+ *
+ * The wait ends in three ways: the command is over, the signal is aborted, or the time
+ * is up. The timer is a **timer**: a microtask would fire before the command has even
+ * started, and every command would look like it had timed out.
+ *
+ * @param {object} vscode
+ * @param {object} execution the execution of the shell
+ * @param {number} timeoutMs
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<{ exitCode: number|null, timedOut: boolean, cancelled: boolean }>}
+ */
 function waitForExit(vscode, execution, timeoutMs, signal) {
     return new Promise((resolve) => {
         let subscription = { dispose() {} };
         let settled = false;
+        let timer = null;
         const finish = (result) => {
             if (settled) {
                 return;
             }
             settled = true;
-            clearTimeout(timer);
+            if (timer) {
+                clearTimeout(timer);
+            }
             subscription.dispose();
             signal?.removeEventListener('abort', onAbort);
             resolve(result);
         };
-        const timer = queueMicrotask?.(() => finish({ exitCode: null, timedOut: true, cancelled: false }));
         const onAbort = () => finish({ exitCode: null, timedOut: false, cancelled: true });
         signal?.addEventListener('abort', onAbort, { once: true });
         if (typeof vscode.window?.onDidEndTerminalShellExecution === 'function') {
@@ -446,6 +479,8 @@ function waitForExit(vscode, execution, timeoutMs, signal) {
                 finish({ exitCode: event.exitCode ?? null, timedOut: false, cancelled: false });
             });
         }
+        // The time of the command is up: the run goes on without it.
+        timer = setTimeout(() => finish({ exitCode: null, timedOut: true, cancelled: false }), timeoutMs);
         if (signal?.aborted) {
             onAbort();
         }
@@ -492,7 +527,10 @@ async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal }) {
         terminal = null;
     }
     if (!terminal) {
-        terminal = vscode.window.createTerminal({ name: 'U2RE Agent', cwd: locate(vscode, cwd, cwd), hideFromUser: true });
+        // The terminal is **visible**: the commands of the agent are the work of the
+        // user, and a hidden terminal breaks the integration of the shell — the
+        // `executeCommand` of it needs a shell that is really running.
+        terminal = vscode.window.createTerminal({ name: 'U2RE Agent', cwd: locate(vscode, cwd, cwd) });
         terminals.set(key, terminal);
     }
     let integration;

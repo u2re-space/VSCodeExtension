@@ -1,5 +1,11 @@
 const vscode = acquireVsCodeApi();
 
+import {
+    filesFromClipboard,
+    filesFromDataTransfer,
+    textAttachments,
+} from '../src/agent/inputs.mjs';
+
 const dom = {
     status: document.getElementById('status'),
     dot: document.getElementById('dot'),
@@ -437,6 +443,88 @@ dom.attach?.addEventListener('click', () => {
     vscode.postMessage({ type: 'attach' });
 });
 
+/**
+ * The files of a drop.
+ *
+ * The drop happens in the page: the host of the editor does not see it. So the page
+ * reads the files of the transfer and shows them as the attachments of the question.
+ */
+const onDrop = async (event) => {
+    event.preventDefault();
+    document.body.classList.remove('is-dropping');
+    const files = await filesFromDataTransfer(event.dataTransfer);
+    if (!files.length) {
+        return;
+    }
+    for (const file of files) {
+        if (!state.attachments.some((item) => item.name === file.name)) {
+            state.attachments.push(file);
+        }
+    }
+    renderAttachments();
+};
+
+/** The drop of a file shows that the panel takes it. */
+const onDragOver = (event) => {
+    // The default of the drag has to be prevented, or the drop never fires.
+    event.preventDefault();
+    if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = 'copy';
+    }
+    document.body.classList.add('is-dropping');
+};
+
+const onDragLeave = (event) => {
+    // The leave of a child of the panel is not the leave of the panel.
+    if (event.relatedTarget && dom.composer.contains(event.relatedTarget)) {
+        return;
+    }
+    document.body.classList.remove('is-dropping');
+};
+
+/**
+ * The paste of the clipboard.
+ *
+ * Three faces, and all three are answers: the files of the clipboard, the data URL of a
+ * picture, and the bare base64 of a picture. A plain text is the text of the question —
+ * it goes into the field, as the user expects.
+ */
+const onPaste = async (event) => {
+    const transfer = event.clipboardData;
+    if (!transfer) {
+        return;
+    }
+    const files = await filesFromClipboard(transfer);
+    if (files.length) {
+        event.preventDefault();
+        for (const file of files) {
+            if (!state.attachments.some((item) => item.name === file.name)) {
+                state.attachments.push(file);
+            }
+        }
+        renderAttachments();
+        return;
+    }
+    // The text of the clipboard may carry a picture: a data URL or the bare base64 of it.
+    const text = typeof transfer.getData === 'function' ? transfer.getData('text/plain') : '';
+    const attachments = textAttachments(text);
+    if (!attachments.length) {
+        return;
+    }
+    event.preventDefault();
+    for (const attachment of attachments) {
+        if (!state.attachments.some((item) => item.name === attachment.name)) {
+            state.attachments.push(attachment);
+        }
+    }
+    renderAttachments();
+};
+
+document.addEventListener('dragover', onDragOver);
+document.addEventListener('dragleave', onDragLeave);
+document.addEventListener('drop', onDrop);
+document.addEventListener('paste', onPaste);
+
 /** The composer grows with the text, up to the limit of the CSS. */
 dom.prompt.addEventListener('input', () => {
     dom.prompt.style.height = 'auto';
@@ -494,7 +582,9 @@ window.addEventListener('message', (event) => {
         return;
     }
     if (message_.type === 'stopVisible') {
-        dom.stop.hidden = !message_.visible;
+        // The button of the stop is always there: the server is stopped whatever
+        // started it. The message only tells the panel that the state changed.
+        dom.stop.title = message_.visible ? 'Остановить сервер агента' : 'Сервер агента не запущен';
         return;
     }
     if (message_.type === 'text') {

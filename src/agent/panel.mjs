@@ -23,7 +23,10 @@ export class AgentViewProvider {
         webview.options = { enableScripts: true, localResourceRoots: [this._extensionUri] };
         const nonce = nonce32();
         const cssHref = String(webview.asWebviewUri(vscode.Uri.joinPath(this._extensionUri, 'icons', 'webview.css')));
-        const scriptHref = String(webview.asWebviewUri(vscode.Uri.joinPath(this._extensionUri, 'icons', 'agent.mjs')));
+        // The script of the panel is a **bundle**: it lives in `icons/` and imports the
+        // helpers of `src/`, and the `src/` tree is not shipped with the extension. So
+        // the page takes the bundle of it from `dist/`.
+        const scriptHref = String(webview.asWebviewUri(vscode.Uri.joinPath(this._extensionUri, 'dist', 'agent-panel.mjs')));
         // The theme of the panel: `native` follows the theme of the editor itself, so the
         // panel looks like a part of the workbench and never fights with it.
         const theme = this._session.theme?.() ?? 'native';

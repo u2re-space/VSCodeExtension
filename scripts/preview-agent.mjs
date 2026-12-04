@@ -24,7 +24,9 @@ const theme = process.argv[2] || 'native';
 
 const { agentHtml } = await import(pathToFileURL(path.join(root, 'src', 'agent', 'html.mjs')).href);
 const css = await fs.readFile(path.join(root, 'icons', 'webview.css'), 'utf8');
-const panel = await fs.readFile(path.join(root, 'icons', 'agent.mjs'), 'utf8');
+// The script of the panel is a **bundle**: it lives in `icons/` and imports the helpers
+// of `src/`. The preview takes the same bundle the extension ships.
+const panel = await fs.readFile(path.join(root, 'dist', 'agent-panel.mjs'), 'utf8');
 
 /**
  * The colors of the theme of the editor. The panel reads them from the variables
@@ -149,6 +151,47 @@ const ATTACHED = {
     refused: [],
 };
 
+/**
+ * The drop and the paste of the panel.
+ *
+ * The check drives the panel itself: it drops a file into it, pastes a picture into it,
+ * and reads the chips of the attachments. It is the proof that the panel takes the
+ * files of a drop and of a paste.
+ */
+const DROP_PASTE = `
+window.__drop = async () => {
+    const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([bytes], 'dropped.png', { type: 'image/png' }));
+    const event = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', { value: transfer });
+    document.dispatchEvent(event);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return Array.from(document.querySelectorAll('.agent-attachment-name')).map((node) => node.textContent);
+};
+
+window.__paste = async () => {
+    const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([bytes], '', { type: 'image/png' }));
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', { value: transfer });
+    document.dispatchEvent(event);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return Array.from(document.querySelectorAll('.agent-attachment-name')).map((node) => node.textContent);
+};
+
+window.__pasteUrl = async () => {
+    const transfer = new DataTransfer();
+    transfer.setData('text/plain', 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', { value: transfer });
+    document.dispatchEvent(event);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return Array.from(document.querySelectorAll('.agent-attachment-name')).map((node) => node.textContent);
+};
+`;
+
 const driver = `
 window.__drive = (message) => {
     if (message.type !== 'ready') { return; }
@@ -177,6 +220,13 @@ const html = agentHtml({
 
 // The preview is a plain page: the styles and the script of the panel are inlined, and
 // the colors of the theme of the editor are given as the variables of the workbench.
+// The script of the panel takes the API of the editor from `acquireVsCodeApi()`. The
+// preview gives it a stub: the messages go to the driver of the run.
+const panelScript = panel.replace(
+    /(var|const|let)\s+vscode\s*=\s*acquireVsCodeApi\(\)/,
+    'var vscode = { postMessage: (message) => window.__drive(message) }',
+);
+
 const page = `<!doctype html>
 <html data-theme="${theme}" lang="ru">
 <head>
@@ -194,7 +244,7 @@ const page = `<!doctype html>
 ${html.slice(html.indexOf('<span class="ph-sprite"'), html.indexOf('<script nonce="preview" type="module"'))}
 <script>
 ${driver}
-${panel.replace("const vscode = acquireVsCodeApi();", `const vscode = { postMessage: (message) => window.__drive(message) };`)}
+${panelScript}
 </script>
 </body>
 </html>`;
