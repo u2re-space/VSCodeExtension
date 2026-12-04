@@ -1,0 +1,170 @@
+/**
+ * The preview of the agent panel.
+ *
+ * The harness renders the panel of the extension with the data of a run: the words of the
+ * agent, the cards of the tools, the question of the rights. It is the way to look at
+ * the panel without the editor and without the server — the UI of the panel is the one
+ * thing of the extension that a unit test cannot see.
+ *
+ *   node scripts/preview-agent.mjs [theme]   # theme: native | light | dark | oled
+ *
+ * The page it writes lives in `artifacts/`. Open it in a browser, or take a picture of
+ * it with a headless Chrome:
+ *
+ *   chrome --headless --screenshot=panel.png --window-size=760,900 \
+ *       "file:///.../artifacts/preview-agent-native.html"
+ */
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, '..');
+const theme = process.argv[2] || 'native';
+
+const { agentHtml } = await import(pathToFileURL(path.join(root, 'src', 'agent', 'html.mjs')).href);
+const css = await fs.readFile(path.join(root, 'icons', 'webview.css'), 'utf8');
+const panel = await fs.readFile(path.join(root, 'icons', 'agent.mjs'), 'utf8');
+
+/**
+ * The colors of the theme of the editor. The panel reads them from the variables
+ * `--vscode-*` of the workbench — the preview gives it the colors of one theme.
+ */
+const THEMES = {
+    dark: {
+        'editor.background': '#1f1f1f',
+        'sideBar.background': '#181818',
+        'foreground': '#cccccc',
+        'panel.border': '#2b2b2b',
+        'widget.border': '#313131',
+        'button.secondaryBackground': '#313131',
+        'button.background': '#0078d4',
+        'button.foreground': '#ffffff',
+        'button.secondaryHoverBackground': '#3c3c3c',
+        'textLink.foreground': '#4daafc',
+        'editorWarning.foreground': '#cca700',
+        'editorError.foreground': '#f14c4c',
+        'testing.iconPassed': '#73c991',
+        'focusBorder': '#0078d4',
+        'input.background': '#313131',
+        'input.foreground': '#cccccc',
+        'list.hoverBackground': '#2a2d2e',
+        'widget.shadow': '#000000',
+        'font.family': '"Segoe UI", system-ui, sans-serif',
+        'font.size': '13px',
+    },
+    light: {
+        'editor.background': '#ffffff',
+        'sideBar.background': '#f8f8f8',
+        'foreground': '#3b3b3b',
+        'panel.border': '#e5e5e5',
+        'widget.border': '#e5e5e5',
+        'button.secondaryBackground': '#e5e5e5',
+        'button.background': '#005fb8',
+        'button.foreground': '#ffffff',
+        'button.secondaryHoverBackground': '#cccccc',
+        'textLink.foreground': '#005fb8',
+        'editorWarning.foreground': '#bf8803',
+        'editorError.foreground': '#e51400',
+        'testing.iconPassed': '#388a34',
+        'focusBorder': '#005fb8',
+        'input.background': '#ffffff',
+        'input.foreground': '#3b3b3b',
+        'list.hoverBackground': '#f0f0f0',
+        'widget.shadow': '#000000',
+        'font.family': '"Segoe UI", system-ui, sans-serif',
+        'font.size': '13px',
+    },
+};
+
+const palette = THEMES[theme] || THEMES.dark;
+const variables = Object.entries(palette)
+    .map(([name, value]) => `--vscode-${name}: ${value};`)
+    .join('\n    ');
+
+/** The run that the preview shows. */
+const RUN = [
+    { type: 'status', state: 'ready', detail: 'ws://127.0.0.1:8765' },
+    { type: 'user', text: 'Почини тесты в пакете u2ai-server и объясни, что было не так.' },
+    { type: 'tool', phase: 'start', callId: 'c1', name: 'search_files', kind: 'read', label: 'поиск' },
+    {
+        type: 'tool',
+        phase: 'args',
+        callId: 'c1',
+        name: 'search_files',
+        kind: 'read',
+        label: 'поиск',
+        args: 'query: "test("\npath: "test"',
+    },
+    { type: 'tool', phase: 'done', callId: 'c1', name: 'search_files', kind: 'read', label: 'поиск', ok: true, summary: '12 совпадений', changes: [] },
+    { type: 'tool', phase: 'start', callId: 'c2', name: 'read_file', kind: 'read', label: 'чтение файла' },
+    { type: 'tool', phase: 'args', callId: 'c2', name: 'read_file', kind: 'read', label: 'чтение файла', args: 'path: test/protocol.test.js' },
+    { type: 'tool', phase: 'done', callId: 'c2', name: 'read_file', kind: 'read', label: 'чтение файла', ok: true, summary: 'прочитал test/protocol.test.js', changes: [] },
+    { type: 'text', text: 'Нашёл причину: сервер отвечает кадром `unknown_type` на `tools.register`.\n\n' },
+    { type: 'text', text: 'Правлю обработку протокола — расширение должно отправлять имя клиента в `hello`.' },
+    { type: 'tool', phase: 'start', callId: 'c3', name: 'write_file', kind: 'write', label: 'запись файла' },
+    { type: 'tool', phase: 'args', callId: 'c3', name: 'write_file', kind: 'write', label: 'запись файла', args: 'path: src/agent/protocol.mjs\ncontent: "(247 строк)"' },
+    { type: 'tool', phase: 'done', callId: 'c3', name: 'write_file', kind: 'write', label: 'запись файла', ok: true, summary: '~ src/agent/protocol.mjs', changes: [{ op: 'edit', path: 'src/agent/protocol.mjs' }] },
+    { type: 'tool', phase: 'start', callId: 'c4', name: 'run_command', kind: 'exec', label: 'команда' },
+    { type: 'tool', phase: 'args', callId: 'c4', name: 'run_command', kind: 'exec', label: 'команда', args: 'command: npm test\ncwd: submodules/u2ai-server' },
+    {
+        type: 'approval',
+        requestId: 'q1',
+        name: 'run_command',
+        category: 'exec',
+        preview: 'npm test',
+    },
+    { type: 'log', level: 'info', text: '↑ 12480 · ↓ 312' },
+];
+
+const driver = `
+window.__drive = (message) => {
+    if (message.type !== 'ready') { return; }
+    const run = ${JSON.stringify(RUN)};
+    let index = 0;
+    const tick = () => {
+        if (index >= run.length) { return; }
+        const step = run[index++];
+        window.postMessage(step, '*');
+        setTimeout(tick, 40);
+    };
+    setTimeout(tick, 60);
+};
+`;
+
+const html = agentHtml({
+    cssHref: 'webview.css',
+    scriptHref: 'agent.mjs',
+    nonce: 'preview',
+    cspSource: 'https://vscode.local',
+    theme,
+});
+
+// The preview is a plain page: the styles and the script of the panel are inlined, and
+// the colors of the theme of the editor are given as the variables of the workbench.
+const page = `<!doctype html>
+<html data-theme="${theme}" lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Панель агента — ${theme}</title>
+<style>
+    :root {
+    ${variables}
+    }
+    ${css}
+</style>
+</head>
+<body class="agent-body" data-theme="${theme}">
+${html.slice(html.indexOf('<span class="ph-sprite"'), html.indexOf('<script nonce="preview" type="module"'))}
+<script>
+${driver}
+${panel.replace("const vscode = acquireVsCodeApi();", `const vscode = { postMessage: (message) => window.__drive(message) };`)}
+</script>
+</body>
+</html>`;
+
+await fs.mkdir(path.join(root, 'artifacts'), { recursive: true });
+const out = path.join(root, 'artifacts', `preview-agent-${theme}.html`);
+await fs.writeFile(out, page, 'utf8');
+console.log(`written: ${out}`);

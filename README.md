@@ -9,12 +9,14 @@
 - Custom actions support (up to 3 in context menu).
 - Agent panel: the AI agent of `@u2ai/server` or of the monolith `ai`, with the live
   actions, the ghost-text completion and the tools of the workspace.
+- Two transports for the agent: the bus of the server and the Agent Client Protocol.
 - The tools of the editor as the tools of other AI systems, over the Model Context
   Protocol.
 - Our U2RE projects better and simpler managment.
   - Press `X` to win!
   - Press `F` to pay respects!
-- Configuratable themes (OLED, dark and light).
+- Configuratable themes (native, OLED, dark and light) — `native` takes the colours of
+  the theme of the editor itself.
 
 It's all known features, which I can currently to meet.
 
@@ -33,6 +35,23 @@ lets the user answer the questions of the server and approve the tools it wants 
 | `Universal AI: Reconnect agent` | Reconnects to the server. |
 | `Universal AI: Tools of the agent server` | Shows the tools of the server and calls one of them. |
 | `Universal AI: Copy the MCP configuration of the editor` | Puts the MCP configuration of the editor into the clipboard. |
+| `Universal AI: Sessions of the agent` | Shows the sessions of the agent (the transport of the ACP). |
+| `Universal AI: Toggle the theme of the agent panel` | Switches the scheme of the panel: `native`, `dark`, `light`, `oled`. |
+
+### The two transports
+
+The panel speaks one vocabulary, and the transport turns it into the one of its protocol.
+
+| | The bus (`vext.agent.transport: bus`) | The ACP (`vext.agent.transport: acp`) |
+|---|---|---|
+| The tools of the editor | The editor holds them (`processing.claim`) and the server calls them back — the commands run in the terminal of the editor, and the model sees the unsaved buffers. | The editor gives the file system (`fs/read_text_file`), and the terminal runs in the process of the server. |
+| The modes of the work | The commands `ask`, `run`, `chat`. | The modes of the server: `code`, `auto`, `ask`, `plan`, `chat`. |
+| The plan of the work | — | The server publishes it. |
+| The history | The run dies with the socket. | The session comes back from the disk (`session/load`). |
+
+The bus is the default: it is the way of the house, and it keeps the terminal and the
+buffers of the editor. The ACP is the standard protocol — the agent is a child process of
+the editor, and any editor that knows the protocol may speak to the same agent.
 
 The extension talks to two servers and knows both of them:
 
@@ -64,6 +83,19 @@ A server of the version `0.2` does not know the frame `tools.register`: the exte
 takes the refusal of the server and goes on working — the tools of the editor are simply
 not published to that server.
 
+### The rights of the tools
+
+The server of the version `0.3` asks the user for a tool only when the **server** runs
+it: a client that holds a tool runs it itself, and the server trusts the client. So the
+**editor** asks — the panel shows the card of the question, and the answer is remembered
+for the tool and its category.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `vext.agent.panel.approval` | `ask` | The rights of the tools the editor holds: `ask` asks about every writing tool and every command, `write` lets the commands go, `all` lets everything go. |
+
+The reading tools never ask: the files of the workspace are read freely.
+
 ---
 
 ## The settings
@@ -76,6 +108,9 @@ not published to that server.
 | `vext.agent.token` | empty | The token of a server that already runs. Empty takes the token of `serve.json`. |
 | `vext.agent.launch` | `false` | Start the agent server when no live `serve.json` is found. |
 | `vext.agent.approve` | `ask` | The level of the approval sent with every run: `ask`, `read`, `write`, `all`. |
+| `vext.agent.transport` | `bus` | The transport of the panel: the bus of the server or the Agent Client Protocol. |
+| `vext.agent.panel.theme` | `native` | The scheme of the panel: `native` takes the colours of the theme of the editor, the other three are fixed schemes. |
+| `vext.agent.panel.approval` | `ask` | The rights of the tools the editor holds for the agent. |
 | `vext.agent.openaiBaseUrl` | empty | `OPENAI_BASE_URL` for a server this extension starts. |
 | `vext.agent.openaiApiKey` | empty | `OPENAI_API_KEY` for a server this extension starts. |
 | `vext.agent.completion.enabled` | `true` | The ghost text of the completion. |
@@ -87,6 +122,11 @@ The default model of the server is `minimax/minimax-m3.1-flash`; the server fall
 
 The ghost text comes over the WebSocket of the bus. When the bus does not answer the
 request, the extension takes the HTTP route `/v1/complete` of the same server.
+
+The frame of the completion carries the **whole** document and the true place of the
+caret: the bridge of the server cuts the window around the caret itself, and the answer
+of the server is already the text to insert — the fence and the echo of the buffer are
+gone.
 
 ---
 
@@ -106,12 +146,18 @@ repository compares them.
 |---|---|
 | `list_files` | The files and the directories of a path of the workspace. |
 | `read_file` | A text file of the workspace, with the numbered lines. |
-| `search_files` | The files that hold a string or a regular expression. |
+| `search_files` | The files that hold a string or a regular expression — or the paths of the files, when `inContent` is false. |
 | `write_file` | Write a file of the workspace. |
-| `replace_text` | Replace a fragment of a file. |
+| `replace_in_file` | Replace a fragment of a file. |
 | `delete_file` | Delete a file of the workspace. |
+| `copy_path` | Copy a file or a tree of the workspace. |
 | `run_command` | One command of the workspace. |
 | `run_script` | A script file of the workspace. |
+
+The names are the names of the catalog of the server: the model asks for
+`replace_in_file`, and the editor holds exactly that name. The old name `replace_text`
+of the monolith of the version `0.2` is still accepted — the server maps it to the name
+of the catalog, and the editor does the same.
 
 There are two ways for another AI system to take them.
 
@@ -167,8 +213,37 @@ npm install
 npm run compile        # the bundles: dist/extension.mjs and dist/agent-mcp.mjs
 npm test               # the tests of vscode-test
 npm run check-types    # tsc --noEmit
+npm run check-webview  # the scripts of the webviews parse
 npm run lint
 ```
 
 The bundle of the agent server is a program of its own: it must not take the API of the
 editor, because the program lives outside of the editor.
+
+### The checks of the agent
+
+The frames of the extension must be the frames of the server, and no unit test can prove
+it: the server is a process, and the tests of the extension never start it. So there are
+two checks that do it, and they need a running server:
+
+```bash
+# the server, in its own terminal
+cd submodules/u2ai-server && node bin/ai-serve.js serve --headless --port 8765
+
+# the greeting, the tools of the editor and the run against the real server
+node scripts/check-server.mjs ws://127.0.0.1:8765 <token>
+# the frame of the completion against the real bridge
+node scripts/check-complete.mjs ws://127.0.0.1:8765 <token>
+```
+
+The token is the one of the file `serve.json` of the home of the server.
+
+### The preview of the panel
+
+The panel of the agent is the one part of the extension that no test can see. The preview
+renders it with the data of a run, so the UI can be looked at and compared:
+
+```bash
+node scripts/preview-agent.mjs native   # native | light | dark | oled
+# artifacts/preview-agent-native.html
+```

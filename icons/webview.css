@@ -95,6 +95,42 @@
     --scrollbar-thumb-hover: color(srgb 1 1 1 / 0.6);
 }
 
+/*
+ * The scheme of the editor itself.
+ *
+ * The webview of the workbench gets the variables `--vscode-*` of the active theme: the
+ * panel takes the colours of the theme of the user and follows it without the extension
+ * knowing anything about it. Every variable of the panel has a name of its own, and the
+ * scheme `native` maps the names of the workbench onto them.
+ */
+[data-theme="native"] {
+    --highlight: color-mix(in srgb, var(--vscode-textLink-foreground, #4daafc) 8%, transparent);
+    --background: var(--vscode-sideBar-background, var(--vscode-editor-background, #1e1e1e));
+    --foreground: var(--vscode-foreground, #d4d4d4);
+    --border: var(--vscode-panel-border, var(--vscode-widget-border, #333333));
+    --button-bg: var(--vscode-button-secondaryBackground, var(--vscode-editorWidget-background, #2d2d2d));
+    --button-act-bg: var(--vscode-button-background, #0e639c);
+    --button-act-hover: var(--vscode-button-hoverBackground, #1177bb);
+    --button-hover: var(--vscode-button-secondaryHoverBackground, #3c3c3c);
+    --button-active: var(--vscode-focusBorder, #108494);
+    --button-fg: var(--vscode-button-foreground, #ffffff);
+    --button-shadow: 0 2px 8px color-mix(in srgb, var(--vscode-widget-shadow, #000000) 32%, transparent);
+    --row-hover: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.04));
+    --scrollbar-bg: var(--vscode-editorWidget-background, #23272e);
+    --scrollbar-thumb: var(--vscode-scrollbarSlider-background, rgba(255, 255, 255, 0.4));
+    --scrollbar-thumb-hover: var(--vscode-scrollbarSlider-hoverBackground, rgba(255, 255, 255, 0.6));
+    --input-bg: var(--vscode-input-background, #2d2d2d);
+    --input-fg: var(--vscode-input-foreground, #d4d4d4);
+    --input-border: var(--vscode-input-border, var(--vscode-widget-border, #333333));
+    --accent: var(--vscode-textLink-foreground, #4daafc);
+    --success: var(--vscode-testing-iconPassed, #73c991);
+    --warning: var(--vscode-editorWarning-foreground, #cca700);
+    --error: var(--vscode-editorError-foreground, #f14c4c);
+    --code-bg: var(--vscode-textCodeBlock-background, rgba(255, 255, 255, 0.04));
+    --font-family: var(--vscode-font-family);
+    --font-size: var(--vscode-font-size);
+}
+
 html {
     padding: 0px;
     margin: 0px;
@@ -699,4 +735,497 @@ button:last-child, .actions-container button:last-child {
 
 :where(.toolbar, tr):has(button:focus) {
     background: color-mix(in srgb, var(--button-active) 50%, transparent);
+}
+
+/* ==========================================================================
+   The agent panel.
+
+   The panel is a conversation, not a log: the words of the agent are the body, the
+   calls of the tools are the cards between them, and the composer is at the bottom.
+   Every colour comes from the variables of the theme, so the scheme `native` follows
+   the theme of the editor without a line of code here.
+   ========================================================================== */
+
+body.agent-body {
+    block-size: 100dvh;
+    overflow: hidden;
+    box-sizing: border-box;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-family, "Segoe UI", "Fira Code", "Consolas", monospace);
+    font-size: var(--font-size, 13px);
+    padding: 0;
+    gap: 0;
+}
+
+body.agent-body .agent-shell,
+body.agent-body textarea,
+body.agent-body .agent-log,
+body.agent-body input {
+    user-select: text;
+}
+
+.agent-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    flex: 1 1 auto;
+    min-block-size: 0;
+    block-size: 100%;
+    overflow: hidden;
+}
+
+/* --- the header: the state of the agent and the life of it ---------------- */
+
+.agent-header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border-block-end: 1px solid var(--border);
+    background: var(--background);
+    flex: 0 0 auto;
+    min-inline-size: 0;
+}
+
+.agent-title {
+    display: flex;
+    align-items: baseline;
+    gap: 0.4rem;
+    min-inline-size: 0;
+    flex: 1 1 auto;
+}
+
+.agent-title-text {
+    font-weight: 600;
+    font-size: 0.92em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.agent-state {
+    font-size: 0.78em;
+    opacity: 0.75;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-inline-size: 0;
+}
+
+.agent-state[data-state="ready"] { color: var(--success, #73c991); }
+.agent-state[data-state="connecting"] { color: var(--warning, #cca700); }
+.agent-state[data-state="error"],
+.agent-state[data-state="unauthorized"],
+.agent-state[data-state="disconnected"] { color: var(--error, #f14c4c); }
+
+/* The dot of the state: the colour of it is the only thing that moves. */
+.agent-dot {
+    inline-size: 0.5rem;
+    block-size: 0.5rem;
+    border-radius: 50%;
+    background: var(--foreground);
+    opacity: 0.5;
+    flex: 0 0 auto;
+}
+
+.agent-dot[data-state="ready"] { background: var(--success, #73c991); opacity: 1; }
+.agent-dot[data-state="connecting"] { background: var(--warning, #cca700); opacity: 1; }
+.agent-dot[data-state="error"],
+.agent-dot[data-state="unauthorized"],
+.agent-dot[data-state="disconnected"] { background: var(--error, #f14c4c); opacity: 1; }
+
+.agent-dot[data-state="connecting"] {
+    animation: agent-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes agent-pulse {
+    0%, 100% { opacity: 0.35; }
+    50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .agent-dot[data-state="connecting"] { animation: none; }
+}
+
+/* --- the conversation ------------------------------------------------------ */
+
+.agent-log {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    background: var(--background);
+}
+
+.agent-empty {
+    margin: auto;
+    text-align: center;
+    opacity: 0.6;
+    font-size: 0.9em;
+    max-inline-size: 28rem;
+    line-height: 1.6;
+}
+
+/* A message of the agent: the words are the body of the panel. */
+.agent-msg {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.55;
+    padding-inline-end: 0.25rem;
+}
+
+.agent-msg[data-role="user"] {
+    align-self: flex-end;
+    max-inline-size: 85%;
+    background: var(--button-bg);
+    border: 1px solid var(--border);
+    border-radius: 0.75rem 0.75rem 0.25rem 0.75rem;
+    padding: 0.45rem 0.65rem;
+    opacity: 0.95;
+}
+
+.agent-msg[data-role="agent"] {
+    align-self: flex-start;
+    max-inline-size: 100%;
+}
+
+/* A line of the log: a warning, an error, the usage of the tokens. */
+.agent-line {
+    font-size: 0.82em;
+    opacity: 0.75;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.5;
+}
+
+.agent-line[data-level="info"] { opacity: 0.6; }
+.agent-line[data-level="warn"] { color: var(--warning, #cca700); opacity: 1; }
+.agent-line[data-level="fail"] { color: var(--error, #f14c4c); opacity: 1; }
+
+/*
+ * The region of the alerts.
+ *
+ * The conversation is a polite region: the words of the agent do not interrupt. The
+ * failure of the agent is a different matter — the user must know about it at once, so
+ * it goes to its own assertive region.
+ */
+.agent-alerts {
+    flex: 0 0 auto;
+    padding: 0 0.75rem;
+}
+
+.agent-alerts:not(:empty) {
+    padding-block: 0.4rem;
+    border-block-start: 1px solid color-mix(in srgb, var(--error, #f14c4c) 45%, var(--border));
+    color: var(--error, #f14c4c);
+    font-size: 0.85em;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.agent-alerts:empty {
+    display: none;
+}
+
+/* --- the card of a tool ---------------------------------------------------- */
+
+.agent-tool {
+    align-self: stretch;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    background: var(--code-bg, var(--highlight));
+    overflow: hidden;
+    font-size: 0.85em;
+}
+
+.agent-tool-head {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.4rem 0.55rem;
+    min-inline-size: 0;
+}
+
+.agent-tool-glyph {
+    inline-size: 0.95rem;
+    block-size: 0.95rem;
+    flex: 0 0 auto;
+    opacity: 0.85;
+}
+
+.agent-tool[data-kind="read"] .agent-tool-glyph { color: var(--accent, #4daafc); }
+.agent-tool[data-kind="write"] .agent-tool-glyph { color: var(--warning, #cca700); }
+.agent-tool[data-kind="exec"] .agent-tool-glyph { color: var(--error, #f14c4c); }
+
+.agent-tool-name {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-inline-size: 0;
+}
+
+.agent-tool-summary {
+    margin-inline-start: auto;
+    opacity: 0.65;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-inline-size: 55%;
+    text-align: end;
+}
+
+.agent-tool[data-status="failed"] { border-color: color-mix(in srgb, var(--error, #f14c4c) 55%, var(--border)); }
+.agent-tool[data-status="failed"] .agent-tool-summary { color: var(--error, #f14c4c); opacity: 1; }
+.agent-tool[data-status="done"] .agent-tool-summary { color: var(--success, #73c991); opacity: 0.9; }
+
+.agent-tool-args {
+    padding: 0 0.55rem 0.45rem 0.55rem;
+    font-family: "Fira Code", "Consolas", monospace;
+    font-size: 0.95em;
+    opacity: 0.7;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-block-size: 8rem;
+    overflow-y: auto;
+    line-height: 1.45;
+}
+
+.agent-tool-changes {
+    padding: 0 0.55rem 0.5rem 0.55rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+}
+
+.agent-change {
+    font-family: "Fira Code", "Consolas", monospace;
+    font-size: 0.92em;
+    border: 1px solid var(--border);
+    border-radius: 0.25rem;
+    padding: 0.05rem 0.3rem;
+    opacity: 0.85;
+    overflow-wrap: anywhere;
+}
+
+.agent-change[data-op="create"] { border-color: color-mix(in srgb, var(--success, #73c991) 50%, var(--border)); }
+.agent-change[data-op="delete"] { border-color: color-mix(in srgb, var(--error, #f14c4c) 50%, var(--border)); }
+.agent-change[data-op="edit"] { border-color: color-mix(in srgb, var(--warning, #cca700) 50%, var(--border)); }
+
+/* --- the question of the agent --------------------------------------------- */
+
+.agent-ask {
+    align-self: stretch;
+    border: 1px solid var(--accent, #4daafc);
+    border-radius: 0.5rem;
+    padding: 0.55rem 0.6rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    background: color-mix(in srgb, var(--accent, #4daafc) 7%, transparent);
+}
+
+.agent-ask-text {
+    font-size: 0.88em;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.agent-ask-actions {
+    display: flex;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+.agent-ask-actions button {
+    inline-size: auto;
+    block-size: auto;
+    aspect-ratio: auto;
+    padding: 0.3rem 0.6rem;
+    font-size: 0.85em;
+    border: 1px solid var(--border);
+    border-radius: 0.35rem;
+    display: inline-flex;
+    gap: 0.3rem;
+    align-items: center;
+}
+
+.agent-ask-actions button.danger {
+    color: var(--error, #f14c4c);
+}
+
+/* --- the composer ---------------------------------------------------------- */
+
+.agent-composer {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    padding: 0.6rem 0.75rem 0.75rem;
+    border-block-start: 1px solid var(--border);
+    background: var(--background);
+}
+
+.agent-composer-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 0.4rem;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    padding: 0.35rem;
+    background: var(--input-bg, var(--button-bg));
+    transition: border-color 0.15s;
+}
+
+.agent-composer-row:focus-within {
+    border-color: var(--button-active);
+}
+
+/*
+ * The focus of the editor. The ring is drawn with `outline` — the browser draws it
+ * itself in the forced colors mode, and the outline keeps the focus visible when the
+ * border of the element is the same colour as the surface of it.
+ */
+.agent-shell :where(button, textarea, input, .agent-mode):focus-visible {
+    outline: 2px solid var(--button-active);
+    outline-offset: 1px;
+}
+
+#prompt {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    min-block-size: 2.2rem;
+    max-block-size: 12rem;
+    resize: none;
+    background: transparent;
+    color: var(--input-fg, var(--foreground));
+    border: none;
+    outline: none;
+    font: inherit;
+    line-height: 1.5;
+    padding: 0.3rem 0.4rem;
+}
+
+#prompt:focus-visible {
+    outline: none;
+}
+
+#prompt::placeholder {
+    opacity: 0.5;
+}
+
+/* --- the modes of the work -------------------------------------------------- */
+
+/* The modes of the work: the row of the buttons above the composer. */
+.agent-modes {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    flex-wrap: wrap;
+    min-inline-size: 0;
+}
+
+.agent-mode:hover { opacity: 1; }
+
+.agent-mode[aria-pressed="true"] {
+    opacity: 1;
+    border-color: var(--button-active);
+    background: color-mix(in srgb, var(--button-active) 16%, transparent);
+}
+
+.agent-mode .ph-icon {
+    inline-size: 0.85rem;
+    block-size: 0.85rem;
+}
+
+/* --- the buttons of the header --------------------------------------------- */
+
+.agent-actions {
+    display: flex;
+    gap: 0.25rem;
+    flex: 0 0 auto;
+}
+
+/*
+ * The size of the target of a button. The rule is 24 pixels in every direction: the
+ * buttons of the header are 1.8rem, and the padding of them grows the target without
+ * growing the icon.
+ */
+.agent-actions button,
+.agent-send {
+    min-inline-size: 1.5rem;
+    min-block-size: 1.5rem;
+    inline-size: 1.8rem;
+    block-size: 1.8rem;
+    aspect-ratio: 1 / 1;
+    border: none;
+    border-radius: 0.35rem;
+    background: transparent;
+    color: var(--foreground);
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.agent-actions button:hover {
+    background: var(--button-hover);
+}
+
+.agent-actions button[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--button-active) 25%, transparent);
+}
+
+.agent-send {
+    background: var(--button-active);
+    color: var(--button-fg);
+    flex: 0 0 auto;
+}
+
+.agent-send:hover {
+    background: var(--button-hover);
+}
+
+.agent-send[disabled] {
+    opacity: 0.4;
+    cursor: default;
+}
+
+/* The modes of the work: the target of them is the same 24 pixels. */
+.agent-mode {
+    min-inline-size: 1.5rem;
+    min-block-size: 1.5rem;
+    border: 1px solid var(--border);
+    border-radius: 0.35rem;
+    background: transparent;
+    color: var(--foreground);
+    font: inherit;
+    font-size: 0.8em;
+    padding: 0.2rem 0.5rem;
+    cursor: pointer;
+    inline-size: auto;
+    block-size: auto;
+    aspect-ratio: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    opacity: 0.75;
+    transition: opacity 0.15s, border-color 0.15s;
+}
+
+/* The screen reader only text. */
+.agent-sr {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
 }

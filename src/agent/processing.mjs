@@ -1,4 +1,4 @@
-import { PROCESSABLE } from './protocol.mjs';
+import { PROCESSABLE, TOOL_ALIASES } from './protocol.mjs';
 
 const READ_LIMIT = 256 * 1024;
 const WRITE_LIMIT = 4 * 1024 * 1024;
@@ -7,7 +7,6 @@ const LIST_LIMIT = 400;
 const SEARCH_LIMIT = 60;
 const OUTPUT_LIMIT = 64 * 1024;
 const COMMAND_TIMEOUT = 180_000;
-const SHELL_WAIT = 15_000;
 const FILE = 1;
 const DIRECTORY = 2;
 const SYMLINK = 64;
@@ -147,6 +146,52 @@ function samePath(left, right) {
         return false;
     }
     return canonical(left) === canonical(right);
+}
+
+/**
+ * The matcher of a pattern of the names of the files.
+ *
+ * A pattern is a glob: `*` is any text except the slash, `**` is any text, `?` is one
+ * character. The rule is the one of the catalog of the server (`globMatcher`).
+ *
+ * @param {string} pattern
+ * @returns {RegExp|null}
+ */
+function globMatcher(pattern) {
+    const text = String(pattern ?? '').trim();
+    if (!text) {
+        return null;
+    }
+    const body = text
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*\*\//g, '(?:.*/)?')
+        .replace(/\*\*/g, '.*')
+        .replace(/\*/g, '[^/]*')
+        .replace(/\?/g, '[^/]');
+    return new RegExp(`^${body}$`, 'i');
+}
+
+/**
+ * Whether the path of a file matches the query of the search.
+ *
+ * The search of the paths matches the whole path and every part of it: a query of `src`
+ * finds `src/app.js` as well as `app/src/x.js`.
+ *
+ * @param {string} query
+ * @param {boolean} regex
+ * @param {RegExp|null} matcher
+ * @param {string} relative
+ * @returns {boolean}
+ */
+function matchPath(query, regex, matcher, relative) {
+    if (regex) {
+        return matcher ? matcher.test(relative) : false;
+    }
+    const needle = query.toLowerCase();
+    if (relative.toLowerCase().includes(needle)) {
+        return true;
+    }
+    return relative.toLowerCase().split('/').some((part) => part.includes(needle));
 }
 
 async function resolveInside(io, relative, { forWrite = false, allowRoot = true } = {}) {
@@ -540,6 +585,42 @@ export function createWorkspaceIo(vscode, root) {
             const entries = await vscode.workspace.fs.readDirectory(locate(vscode, root, abs));
             return entries.map(([name, type]) => ({ name, ...describeType(type) }));
         },
+        async copy(from, to, { isDirectory = false } = {}) {
+            if (!isDirectory) {
+                const source = findDocument(vscode, from);
+                if (source) {
+                    const target = locate(vscode, root, to);
+                    await vscode.workspace.fs.createDirectory(locate(vscode, root, dirname(to)));
+                    await vscode.workspace.fs.writeFile(target, encoder.encode(source.getText()));
+                    return;
+                }
+                await vscode.workspace.fs.copy(locate(vscode, root, from), locate(vscode, root, to), { overwrite: false });
+                return;
+            }
+            // A tree: the file system of the editor has no copy of a folder, so the tree
+            // is walked and every file is copied one by one.
+            const walk = async (current, prefix) => {
+                const entries = await vscode.workspace.fs.readDirectory(locate(vscode, root, current));
+                for (const [name, type] of entries) {
+                    const source = joinPath(current, name);
+                    const relative = prefix ? `${prefix}/${name}` : name;
+                    const info = describeType(type);
+                    if (info.isDirectory) {
+                        await walk(source, relative);
+                        continue;
+                    }
+                    if (!info.isFile) {
+                        continue;
+                    }
+                    const target = joinPath(to, relative);
+                    await vscode.workspace.fs.createDirectory(locate(vscode, root, dirname(target)));
+                    const buffer = await vscode.workspace.fs.readFile(locate(vscode, root, source));
+                    await vscode.workspace.fs.writeFile(locate(vscode, root, target), buffer);
+                }
+            };
+            await vscode.workspace.fs.createDirectory(locate(vscode, root, to));
+            await walk(from, '');
+        },
         spawn(spec, options = {}) {
             return runInTerminal(vscode, spec.commandLine, options);
         },
@@ -680,23 +761,25 @@ async function readFileTool(args, io) {
 }
 
 async function searchFiles(args, io, signal) {
-    const scope = args.scope ?? 'all';
-    if (!['path', 'symbol', 'content', 'all'].includes(scope)) {
-        throw new Error('scope: path, symbol, content или all.');
-    }
-    if (typeof args.query !== 'string' || !args.query) {
+    const query = typeof args.query === 'string' ? args.query : '';
+    if (!query) {
         throw new Error('Пустой запрос поиска.');
     }
     const dir = typeof args.path === 'string' && args.path.trim() ? args.path : '.';
     const regex = Boolean(args.regex);
-    let matcher;
+    // `inContent: false` matches the paths of the files instead of their text — the
+    // contract of the catalog of the 0.3.0.
+    const inContent = args.inContent !== false;
+    const glob = typeof args.glob === 'string' ? args.glob.trim() : '';
+    let matcher = null;
     if (regex) {
         try {
-            matcher = new RegExp(args.query, 'i');
+            matcher = new RegExp(query, 'i');
         } catch (error) {
             throw new Error(`Некорректное регулярное выражение: ${error.message}`);
         }
     }
+    const names = globMatcher(glob);
     const { abs, rel } = await resolveInside(io, dir);
     const results = [];
     let scanned = 0;
@@ -727,6 +810,21 @@ async function searchFiles(args, io, signal) {
             if (!entry.isFile || SEARCH_SKIP.test(entry.name)) {
                 continue;
             }
+            if (names && !names.test(entry.name) && !names.test(relative)) {
+                continue;
+            }
+            if (!inContent) {
+                // The paths are matched, not the text of the files.
+                if (!matchPath(query, regex, matcher, relative)) {
+                    continue;
+                }
+                results.push(relative);
+                if (results.length >= SEARCH_LIMIT) {
+                    truncated = true;
+                    break;
+                }
+                continue;
+            }
             const full = joinPath(current, entry.name);
             const info = await io.stat(full);
             if (!info?.isFile || info.size > SEARCH_FILE_LIMIT) {
@@ -746,7 +844,7 @@ async function searchFiles(args, io, signal) {
             const lines = text.split(/\r?\n/);
             for (let i = 0; i < lines.length; i++) {
                 const line = lines[i];
-                const hit = regex ? matcher.test(line) : line.toLowerCase().includes(args.query.toLowerCase());
+                const hit = regex ? matcher.test(line) : line.toLowerCase().includes(query.toLowerCase());
                 if (!hit) {
                     continue;
                 }
@@ -762,7 +860,7 @@ async function searchFiles(args, io, signal) {
     const body = results.length
         ? `${results.join('\n')}${truncated ? `\n…результаты усечены (${SEARCH_LIMIT})` : ''}`
         : `Совпадений не найдено (просмотрено файлов: ${scanned}).`;
-    return { output: `Карта проекта недоступна; поиск по дереву.\n${body}`, summary: `${results.length} совпадений` };
+    return { output: body, summary: `${results.length} совпадений` };
 }
 
 async function writeFileTool(args, io) {
@@ -789,7 +887,7 @@ async function writeFileTool(args, io) {
     };
 }
 
-async function replaceText(args, io) {
+async function replaceInFile(args, io) {
     if (typeof args.search !== 'string' || !args.search) {
         throw new Error('search должен быть непустой строкой.');
     }
@@ -820,6 +918,46 @@ async function replaceText(args, io) {
         output: `Изменён ${rel}: замен ${args.all ? count : 1}.`,
         summary: `~ ${rel}`,
         changes: [{ op: 'edit', path: rel }],
+    };
+}
+
+/**
+ * Copy a file or a tree of the workspace.
+ *
+ * The destination is inside the workspace, and it may not be the source itself: a tree
+ * copied into itself would never end.
+ *
+ * @param {object} args
+ * @param {object} io
+ * @returns {Promise<{ output: string, summary: string, changes: object[] }>}
+ */
+async function copyPath(args, io) {
+    const source = typeof args.source === 'string' ? args.source : '';
+    const destination = typeof args.destination === 'string' ? args.destination : '';
+    if (!source.trim() || !destination.trim()) {
+        throw new Error('Укажите source и destination.');
+    }
+    const from = await resolveInside(io, source, { allowRoot: false });
+    const to = await resolveInside(io, destination, { forWrite: true, allowRoot: false });
+    if (isInside(from.abs, to.abs) || isInside(to.abs, from.abs)) {
+        throw new Error('Копирование папки в саму себя запрещено.');
+    }
+    const info = await io.stat(from.abs);
+    if (!info) {
+        throw new Error(`Файл не найден: ${source}`);
+    }
+    if (info.isSymbolicLink) {
+        throw new Error(`Путь через символическую ссылку выходит за рабочий каталог: ${from.rel}`);
+    }
+    const existing = await io.stat(to.abs);
+    if (existing) {
+        throw new Error(`Путь уже существует: ${to.rel}`);
+    }
+    await io.copy(from.abs, to.abs, { isDirectory: Boolean(info.isDirectory) });
+    return {
+        output: `Скопировано ${from.rel} → ${to.rel}.`,
+        summary: `⧉ ${to.rel}`,
+        changes: [{ op: 'create', path: to.rel }],
     };
 }
 
@@ -877,11 +1015,25 @@ const TOOLS = {
     read_file: readFileTool,
     search_files: searchFiles,
     write_file: writeFileTool,
-    replace_text: replaceText,
+    replace_in_file: replaceInFile,
     delete_file: deleteFileTool,
+    copy_path: copyPath,
     run_command: runCommandTool,
     run_script: runScriptTool,
 };
+
+/**
+ * The name of a tool of the catalog: the old name goes to the new one.
+ *
+ * The monolith of the version 0.2 asks for `replace_text`, and the catalog of the 0.3.0
+ * has `replace_in_file`. The server maps the name itself (`TOOL_ALIASES`), and the editor
+ * does the same — so there is one implementation of the tool and one name in the catalog
+ * of the editor.
+ */
+function resolveToolName(name) {
+    const key = String(name ?? '').trim();
+    return TOOL_ALIASES[key] ?? key;
+}
 
 /**
  * The names of the tools the editor can run.
@@ -901,13 +1053,19 @@ export async function executeProcessing(frame, io, signal) {
     if (!io?.root || typeof io.root !== 'string' || !io.root.trim()) {
         return { error: 'нет папки workspace' };
     }
-    const name = frame?.name;
-    if (typeof name !== 'string' || !PROCESSABLE.includes(name)) {
-        return { error: `Инструмент недоступен для захвата: ${name}.` };
+    const asked = frame?.name;
+    if (typeof asked !== 'string' || !PROCESSABLE.includes(asked)) {
+        return { error: `Инструмент недоступен для захвата: ${asked}.` };
     }
+    // The old name goes to the name of the catalog: one tool, one implementation.
+    const name = resolveToolName(asked);
     const args = frame?.args && typeof frame.args === 'object' && !Array.isArray(frame.args) ? frame.args : {};
+    const tool = TOOLS[name];
+    if (!tool) {
+        return { error: `Инструмент недоступен для захвата: ${asked}.` };
+    }
     try {
-        return await TOOLS[name](args, io, signal);
+        return await tool(args, io, signal);
     } catch (error) {
         if (error?.name === 'AbortError' || signal?.aborted) {
             throw error?.name === 'AbortError' ? error : abortError();

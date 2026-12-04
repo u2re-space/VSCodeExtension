@@ -1,6 +1,43 @@
+/**
+ * @file src/agent/protocol.mjs
+ * @module agent/protocol
+ * @purpose The frames of the bus `ai-serve` of the server 0.3.0 and the vocabulary of the panel.
+ *
+ *   The protocol of the bus is version `0.4`. The client says `hello` with the token and the
+ *   name of the editor, and the server answers with `ready` — the frame carries the version
+ *   of the protocol and the runs that are already going.
+ *
+ *   Two lists of the protocol are closed, and the extension has to follow them exactly:
+ *
+ *   - the **tools of the editor**: the server publishes them under the name with the prefix
+ *     of the client (`vscode__read_file`), and the model may call any of them;
+ *   - the **tools the editor may hold for a run**: `processing.claim` is checked against the
+ *     list of the server, and a name outside it is an error, not a silence.
+ *
+ *   The names of the second list are the names of the **catalog of the server**: the model
+ *   asks for `replace_in_file`, and an editor that holds `replace_text` never runs it. So
+ *   the names of the claim are the names of the catalog — one list, one truth.
+ *
+ * @depends none
+ * @usedBy agent/bus, agent/processing, agent/index, agent/html
+ * @exports FULL_BYTES, JSON_BYTES, CLIENT_NAME, CLIENT_TOOLS, PROCESSABLE, TOOL_CATEGORIES,
+ *          helloFrame, toolsRegisterFrame, toolCallRequest, claimFrames, toolResultFrame,
+ *          submissionFrame, approveFrame, answerFrame, runTitle, isOwnRun, panelMessageFromEvent,
+ *          panelMessageFromHub, toolKindOf, toolLabelOf
+ * @ai.tags protocol, bus, frames
+ * @ai.hint pure
+ */
+
+/** The version of the protocol the extension speaks. */
+export const PROTOCOL_VERSION = '0.4';
+
+/** A document up to this size goes to the model whole. */
 export const FULL_BYTES = 262144;
+
+/** A completion frame bigger than this shrinks the window of the file. */
 export const JSON_BYTES = 900000;
 
+/** The radii of the window around the cursor: the lines above and below it. */
 const RADII = [[200, 50], [100, 25], [50, 12], [25, 6], [12, 3], [6, 1], [0, 0]];
 
 export function nextDelay(previous) {
@@ -19,7 +56,48 @@ export function answerFrame(requestId, text) {
     return { type: 'answer', requestId, text: String(text ?? '') };
 }
 
-export const PROCESSABLE = ['delete_file', 'list_files', 'read_file', 'replace_text', 'run_command', 'run_script', 'search_files', 'write_file'];
+/**
+ * The names of the tools the editor may hold for a run.
+ *
+ * The old name of the monolith of the version 0.2 goes to the one of the catalog: the
+ * server maps it itself (`TOOL_ALIASES`), and the editor does the same — so there is
+ * one implementation of the tool and one name in the catalog of the editor.
+ *
+ * @type {ReadonlyArray<string>}
+ */
+export const PROCESSABLE = Object.freeze([
+    'copy_path',
+    'delete_file',
+    'list_files',
+    'read_file',
+    'replace_in_file',
+    'replace_text',
+    'run_command',
+    'run_script',
+    'search_files',
+    'write_file',
+]);
+
+/** The name of a tool of the catalog: the old name goes to the new one. */
+export const TOOL_ALIASES = Object.freeze({ replace_text: 'replace_in_file' });
+
+/**
+ * The categories of the tools of the editor.
+ *
+ * The category decides the question of the rights: the reading tools go free, the writing
+ * ones ask, the commands ask more. The names are the categories of the server.
+ */
+export const TOOL_CATEGORIES = Object.freeze({
+    list_files: 'read',
+    read_file: 'read',
+    search_files: 'read',
+    write_file: 'write',
+    replace_in_file: 'write',
+    delete_file: 'write',
+    copy_path: 'write',
+    run_command: 'exec',
+    run_script: 'exec',
+});
 
 /**
  * The name of the editor on the bus.
@@ -40,11 +118,14 @@ export const CLIENT_NAME = 'vscode';
  * The names are the names of the tools of the editor itself: the server adds the name
  * of the client, and the server asks the editor to run a tool with the name it
  * published.
+ *
+ * @type {ReadonlyArray<{ name: string, description: string, parameters: object, category: string }>}
  */
 export const CLIENT_TOOLS = Object.freeze([
     {
         name: 'list_files',
         description: 'The files and the directories of a path of the workspace of the editor.',
+        category: 'read',
         parameters: {
             type: 'object',
             properties: {
@@ -57,6 +138,7 @@ export const CLIENT_TOOLS = Object.freeze([
     {
         name: 'read_file',
         description: 'A text file of the workspace of the editor, with the numbered lines.',
+        category: 'read',
         parameters: {
             type: 'object',
             properties: {
@@ -70,13 +152,15 @@ export const CLIENT_TOOLS = Object.freeze([
     {
         name: 'search_files',
         description: 'The files of the workspace of the editor that hold a string or a regular expression.',
+        category: 'read',
         parameters: {
             type: 'object',
             properties: {
                 query: { type: 'string', description: 'The text or the regular expression to find.' },
                 path: { type: 'string', description: 'The path, relative to the root of the workspace.' },
                 regex: { type: 'boolean', description: 'The query is a regular expression.' },
-                scope: { type: 'string', description: 'One of path, symbol, content, all.' },
+                inContent: { type: 'boolean', description: 'The text of the files is searched. False = the paths are matched.' },
+                glob: { type: 'string', description: 'The names of the files to search in, like `*.scss`.' },
             },
             required: ['query'],
         },
@@ -84,6 +168,7 @@ export const CLIENT_TOOLS = Object.freeze([
     {
         name: 'write_file',
         description: 'Create or overwrite a file of the workspace of the editor.',
+        category: 'write',
         parameters: {
             type: 'object',
             properties: {
@@ -95,8 +180,9 @@ export const CLIENT_TOOLS = Object.freeze([
         },
     },
     {
-        name: 'replace_text',
+        name: 'replace_in_file',
         description: 'Replace a fragment of a file of the workspace of the editor.',
+        category: 'write',
         parameters: {
             type: 'object',
             properties: {
@@ -107,10 +193,10 @@ export const CLIENT_TOOLS = Object.freeze([
             },
             required: ['path', 'search', 'replacement'],
         },
-    },
-    {
+    },    {
         name: 'delete_file',
         description: 'Delete a file of the workspace of the editor.',
+        category: 'write',
         parameters: {
             type: 'object',
             properties: {
@@ -120,13 +206,28 @@ export const CLIENT_TOOLS = Object.freeze([
         },
     },
     {
+        name: 'copy_path',
+        description: 'Copy a file or a tree of the workspace of the editor.',
+        category: 'write',
+        parameters: {
+            type: 'object',
+            properties: {
+                source: { type: 'string', description: 'The path of the source, relative to the root of the workspace.' },
+                destination: { type: 'string', description: 'The path of the destination, relative to the root of the workspace.' },
+            },
+            required: ['source', 'destination'],
+        },
+    },
+    {
         name: 'run_command',
         description: 'Run a command in the terminal of the editor.',
+        category: 'exec',
         parameters: {
             type: 'object',
             properties: {
                 command: { type: 'string', description: 'The line of the command.' },
                 cwd: { type: 'string', description: 'The working directory, relative to the root of the workspace.' },
+                shell: { type: 'string', description: 'The interpreter: powershell, pwsh, cmd, bash, sh or zsh.' },
                 timeout_seconds: { type: 'number', description: 'How long the command may run.' },
             },
             required: ['command'],
@@ -135,12 +236,14 @@ export const CLIENT_TOOLS = Object.freeze([
     {
         name: 'run_script',
         description: 'Run a script of the workspace of the editor in the terminal of the editor.',
+        category: 'exec',
         parameters: {
             type: 'object',
             properties: {
                 path: { type: 'string', description: 'The path of the script, relative to the root of the workspace.' },
                 args: { type: 'array', items: { type: 'string' }, description: 'The arguments of the script.' },
                 cwd: { type: 'string', description: 'The working directory, relative to the root of the workspace.' },
+                shell: { type: 'string', description: 'The interpreter: powershell, pwsh, cmd, bash, sh or zsh.' },
                 timeout_seconds: { type: 'number', description: 'How long the script may run.' },
             },
             required: ['path'],
@@ -152,13 +255,21 @@ export const CLIENT_TOOLS = Object.freeze([
  * The frame that opens the talk with the server.
  *
  * The name of the client is in the frame: the server puts it in front of the names of
- * the tools of the client.
+ * the tools of the client. The version of the protocol goes with it: the server answers
+ * with the version it speaks, and the extension knows what to expect.
  *
  * @param {string} token
+ * @param {string} [protocol]
  * @returns {object}
  */
-export function helloFrame(token) {
-    return { type: 'hello', role: 'client', token: String(token ?? ''), name: CLIENT_NAME };
+export function helloFrame(token, protocol = PROTOCOL_VERSION) {
+    return {
+        type: 'hello',
+        role: 'client',
+        token: String(token ?? ''),
+        name: CLIENT_NAME,
+        protocol: String(protocol ?? PROTOCOL_VERSION),
+    };
 }
 
 /**
@@ -291,6 +402,42 @@ export function toolResultFrame(requestId, result) {
     return frame;
 }
 
+/**
+ * The frame that starts a run.
+ *
+ * The list of the fields of the frame is closed on the side of the server: a field it does
+ * not know is an error, not a silence (`validateStart` of the decoder). So the frame
+ * carries only what the protocol allows: the command, the prompt, the folder, the mode of
+ * the rights and the tools the editor holds.
+ *
+ * The mode of the work is **not** a field of the frame: the bus of the 0.3.0 has no modes
+ * — it has the commands `ask`, `run`, `chat` and `image`, and the transport of the panel
+ * turns a mode of the interface into one of them.
+ *
+ * @param {{ command: string, prompt: string, cwd: string, approve: string }} input
+ * @returns {object}
+ */
+export function startFrame({ command, prompt, cwd, approve }) {
+    return {
+        type: 'start',
+        command,
+        prompt,
+        cwd,
+        approve,
+        processing: PROCESSABLE.slice(),
+    };
+}
+
+/**
+ * The frames of a submission.
+ *
+ * A run that is already going is continued with `input` (the chat) or replaced (the work
+ * starts again). A submission that arrives before the server is ready waits: the phase
+ * `starting` is the answer of the client.
+ *
+ * @param {{ command: string, prompt: string, cwd: string, approve: string, phase: any }} input
+ * @returns {{ frames: object[] }|{ error: string }}
+ */
 export function submissionFrame({ command, prompt, cwd, approve, phase }) {
     if (typeof prompt !== 'string' || prompt.trim() === '') {
         return { error: 'empty' };
@@ -305,18 +452,11 @@ export function submissionFrame({ command, prompt, cwd, approve, phase }) {
     if (typeof cwd !== 'string' || cwd.trim() === '') {
         return { error: 'no-workspace' };
     }
-    const start = { type: 'start', command, prompt, cwd, approve, processing: PROCESSABLE.slice() };
+    const start = startFrame({ command, prompt, cwd, approve });
     if (running && phase.runId) {
         return { frames: [{ type: 'cancel', runId: phase.runId }, start] };
     }
     return { frames: [start] };
-}
-
-function copyList(value, limit) {
-    if (!Array.isArray(value) || value.length === 0) {
-        return undefined;
-    }
-    return value.slice(0, limit);
 }
 
 const HEADER_LINE = /^\s*(?:import\s|import\(|export\s+(?:type\s+|interface\s+|\{|\*)|export\s+[\w$]+\s+from\s|const\s+\w+\s*=\s*require\s*\(|[A-Za-z_$][\w$.]*\s*=\s*require\s*\(|using\s|#include\s|package\s|namespace\s|from\s+\S+\s+import\s)/;
@@ -372,101 +512,38 @@ export function completionHeader(text, cursorLine) {
     return joined.length > 4000 ? joined.slice(0, 4000) : joined;
 }
 
-function copyReferences(value) {
-    if (!Array.isArray(value) || value.length === 0) {
-        return undefined;
+/**
+ * The body of the request of the completion.
+ *
+ * The bridge of the server takes the **whole** file and the true cursor, and the window
+ * around the cursor is cut by the server itself (`agent/autocomplete.js`). So the frame
+ * holds the document as it is, and the cursor is the place of the caret in it.
+ *
+ * The extra context of the old protocol — the diagnostics, the references, the header —
+ * is not a part of the contract of the 0.3.0 any more: the bridge reads only `content`,
+ * `cursor`, `path` and `language`. So the frame carries only what it reads.
+ *
+ * @param {{ id: string, language: string, path: string|undefined, content: string, cursor: { line: number, character: number } }} input
+ * @returns {object|null}
+ */
+export function completionRequest({ id, language, path: filePath, content, cursor }) {
+    const text = String(content ?? '');
+    if (!text) {
+        return null;
     }
-    const out = [];
-    for (const item of value) {
-        if (!item || typeof item !== 'object') {
-            continue;
-        }
-        const content = typeof item.content === 'string' ? item.content.replace(/\r\n/g, '\n').trim() : '';
-        if (!content) {
-            continue;
-        }
-        const row = { content: content.slice(0, 2000) };
-        if (typeof item.path === 'string' && item.path.trim()) {
-            row.path = item.path.trim().slice(0, 300);
-        }
-        if (typeof item.language === 'string' && item.language.trim()) {
-            row.language = item.language.trim().slice(0, 40);
-        }
-        out.push(row);
-        if (out.length >= 4) {
-            break;
-        }
-    }
-    return out.length ? out : undefined;
-}
-
-function buildBody({ id, language, path: filePath, content, cursor, model, problems, validation, files, header, references }) {
+    const line = Math.max(0, cursor?.line ?? 0);
+    const character = Math.max(0, cursor?.character ?? 0);
     const body = {
         type: 'complete',
         id,
         language,
-        content,
-        cursor: { line: cursor.line, character: cursor.character },
+        content: text,
+        cursor: { line, character },
     };
     if (filePath) {
         body.path = filePath;
     }
-    if (typeof model === 'string' && model.trim()) {
-        body.model = model.trim();
-    }
-    if (typeof header === 'string' && header.trim()) {
-        body.header = header.trim();
-    }
-    const problemList = copyList(problems, 24);
-    const validationList = copyList(validation, 24);
-    const fileList = copyList(files, 200);
-    const referenceList = copyReferences(references);
-    if (problemList) {
-        body.problems = problemList;
-    }
-    if (validationList) {
-        body.validation = validationList;
-    }
-    if (fileList) {
-        body.files = fileList;
-    }
-    if (referenceList) {
-        body.references = referenceList;
-    }
     return body;
-}
-
-export function completionRequest({ id, language, path: filePath, text, cursor, model, problems, validation, files, references }) {
-    const full = String(text ?? '');
-    const context = {
-        model,
-        problems,
-        validation,
-        files,
-        references,
-        header: completionHeader(full, cursor?.line ?? 0),
-    };
-    if (Buffer.byteLength(full, 'utf8') <= FULL_BYTES) {
-        return buildBody({ id, language, path: filePath, content: full, cursor, ...context });
-    }
-    const lines = full.split('\n');
-    for (const [before, after] of RADII) {
-        const start = Math.max(0, cursor.line - before);
-        const end = Math.min(lines.length - 1, cursor.line + after);
-        const content = lines.slice(start, end + 1).join('\n');
-        const body = buildBody({
-            id,
-            language,
-            path: filePath,
-            content,
-            cursor: { line: cursor.line - start, character: cursor.character },
-            ...context,
-        });
-        if (Buffer.byteLength(JSON.stringify(body), 'utf8') <= JSON_BYTES) {
-            return body;
-        }
-    }
-    return null;
 }
 
 export function acceptCompletion(expectedId, message) {
@@ -482,6 +559,61 @@ export function acceptCompletion(expectedId, message) {
     return message.text;
 }
 
+/**
+ * The kind of a tool of the editor: the icon and the colour of the card.
+ *
+ * @param {string} name
+ * @returns {string} one of `read`, `write`, `exec`, `other`
+ */
+export function toolKindOf(name) {
+    const category = TOOL_CATEGORIES[String(name ?? '')];
+    if (category === 'read') {
+        return 'read';
+    }
+    if (category === 'write') {
+        return 'write';
+    }
+    if (category === 'exec') {
+        return 'exec';
+    }
+    return 'other';
+}
+
+/**
+ * The word of a tool of the editor: what the card of the call shows.
+ *
+ * @param {string} name
+ * @returns {string}
+ */
+export function toolLabelOf(name) {
+    const text = String(name ?? '').trim();
+    if (!text) {
+        return 'инструмент';
+    }
+    const words = {
+        list_files: 'список файлов',
+        read_file: 'чтение файла',
+        search_files: 'поиск',
+        write_file: 'запись файла',
+        replace_in_file: 'правка файла',
+        delete_file: 'удаление файла',
+        copy_path: 'копирование',
+        run_command: 'команда',
+        run_script: 'скрипт',
+    };
+    return words[text] ?? text;
+}
+
+/**
+ * The event of a run becomes a line of the panel.
+ *
+ * The server of the 0.3.0 publishes the life of the call of a tool as
+ * `tool.call.start`, `tool.args.done` and `tool.call.done`. The old names
+ * (`tool.exec.*`) are still read, so an older server keeps working.
+ *
+ * @param {object} event
+ * @returns {object|null}
+ */
 export function panelMessageFromEvent(event) {
     if (!event || typeof event.type !== 'string') {
         return null;
@@ -489,12 +621,44 @@ export function panelMessageFromEvent(event) {
     if (event.type === 'text.delta') {
         return { type: 'text', text: String(event.text ?? '') };
     }
-    if (event.type === 'tool.exec.start') {
-        return { type: 'log', level: 'action', text: String(event.name ?? 'tool') };
+    if (event.type === 'tool.call.start' || event.type === 'tool.exec.start') {
+        const name = String(event.name ?? 'tool');
+        return {
+            type: 'tool',
+            phase: 'start',
+            callId: String(event.callId ?? event.id ?? ''),
+            name,
+            kind: toolKindOf(name),
+            label: toolLabelOf(name),
+            title: String(event.title ?? toolLabelOf(name)),
+        };
     }
-    if (event.type === 'tool.exec.done') {
+    if (event.type === 'tool.args.done') {
+        const name = String(event.name ?? 'tool');
+        return {
+            type: 'tool',
+            phase: 'args',
+            callId: String(event.callId ?? event.itemId ?? ''),
+            name,
+            kind: toolKindOf(name),
+            label: toolLabelOf(name),
+            args: event.arguments ?? null,
+        };
+    }
+    if (event.type === 'tool.call.done' || event.type === 'tool.exec.done') {
+        const name = String(event.name ?? 'tool');
         const summary = event.summary || (event.ok ? 'готово' : 'ошибка');
-        return { type: 'log', level: event.ok ? 'ok' : 'fail', text: `${event.name} · ${summary}` };
+        return {
+            type: 'tool',
+            phase: 'done',
+            callId: String(event.callId ?? event.id ?? ''),
+            name,
+            kind: toolKindOf(name),
+            label: toolLabelOf(name),
+            ok: event.ok !== false,
+            summary: String(summary),
+            changes: Array.isArray(event.changes) ? event.changes : [],
+        };
     }
     if (event.type === 'warning') {
         return { type: 'log', level: 'warn', text: String(event.message ?? '') };
@@ -536,6 +700,12 @@ export function panelMessageFromEvent(event) {
     return null;
 }
 
+/**
+ * The frame of the bus becomes a line of the panel.
+ *
+ * @param {object} frame
+ * @returns {object|null}
+ */
 export function panelMessageFromHub(frame) {
     if (!frame || typeof frame.type !== 'string') {
         return null;
@@ -553,7 +723,13 @@ export function panelMessageFromHub(frame) {
         return { type: 'run', runId: frame.run.id, command: frame.run.command, status: 'started' };
     }
     if (frame.type === 'run.ended') {
-        return { type: 'run', runId: frame.runId, status: 'ended', exitCode: frame.exitCode };
+        return {
+            type: 'run',
+            runId: frame.runId,
+            status: 'ended',
+            exitCode: frame.exitCode,
+            result: String(frame.status ?? ''),
+        };
     }
     if (frame.type === 'run.event') {
         const inner = panelMessageFromEvent(frame.event);
@@ -584,15 +760,18 @@ export function panelMessageFromHub(frame) {
 }
 
 export const __agentTest = {
+    PROTOCOL_VERSION,
     FULL_BYTES,
     JSON_BYTES,
     nextDelay,
     PROCESSABLE,
+    TOOL_CATEGORIES,
     CLIENT_NAME,
     CLIENT_TOOLS,
     claimFrames,
     toolResultFrame,
     submissionFrame,
+    startFrame,
     approveFrame,
     answerFrame,
     helloFrame,
@@ -605,4 +784,7 @@ export const __agentTest = {
     acceptCompletion,
     panelMessageFromEvent,
     panelMessageFromHub,
+    toolKindOf,
+    toolLabelOf,
+    RADII,
 };

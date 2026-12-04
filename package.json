@@ -211,12 +211,20 @@
                     "type": "string",
                     "enum": [
                         "auto",
+                        "native",
                         "light",
                         "dark",
                         "oled"
                     ],
-                    "default": "auto",
-                    "description": "Manager view theme. Auto follows current workbench theme."
+                    "enumDescriptions": [
+                        "Follow the current workbench theme.",
+                        "Take the colours of the workbench theme itself (--vscode-*).",
+                        "Fixed light scheme.",
+                        "Fixed dark scheme.",
+                        "Fixed black scheme."
+                    ],
+                    "default": "native",
+                    "description": "Manager view theme. Native takes the colours of the VSCode theme itself."
                 },
                 "vext.managerView.fileWatch": {
                     "type": "boolean",
@@ -563,6 +571,40 @@
                     "default": "ask",
                     "description": "Approval level sent with each agent start frame."
                 },
+                "vext.agent.transport": {
+                    "type": "string",
+                    "scope": "machine",
+                    "enum": ["bus", "acp"],
+                    "enumDescriptions": [
+                        "The bus of the server (ai-serve): the editor holds the tools of the run, the commands run in the terminal of the editor, the unsaved buffers are visible to the agent.",
+                        "The Agent Client Protocol: the agent is a child process of the editor, the sessions come back from the disk, the modes and the plan of the work are published by the server."
+                    ],
+                    "default": "bus",
+                    "description": "The transport of the agent panel: the bus of the server or the Agent Client Protocol."
+                },
+                "vext.agent.panel.theme": {
+                    "type": "string",
+                    "enum": ["native", "light", "dark", "oled"],
+                    "enumDescriptions": [
+                        "Take the colours of the VSCode theme itself (--vscode-*).",
+                        "Fixed light scheme.",
+                        "Fixed dark scheme.",
+                        "Fixed black scheme."
+                    ],
+                    "default": "native",
+                    "description": "The colour scheme of the agent panel. Native follows the theme of the editor."
+                },
+                "vext.agent.panel.approval": {
+                    "type": "string",
+                    "enum": ["ask", "write", "all"],
+                    "enumDescriptions": [
+                        "The editor asks the user about every writing tool and every command it holds.",
+                        "The commands go free; the writing tools still ask.",
+                        "Every tool the editor holds goes free."
+                    ],
+                    "default": "ask",
+                    "description": "The rights of the tools the editor holds for the agent. The server of the 0.3.0 trusts the holder of a tool, so the editor asks."
+                },
                 "vext.agent.completion.enabled": {
                     "type": "boolean",
                     "default": true,
@@ -774,6 +816,14 @@
             {
                 "command": "vext.agent.mcp",
                 "title": "Universal AI: Copy the MCP configuration of the editor"
+            },
+            {
+                "command": "vext.agent.sessions",
+                "title": "Universal AI: Sessions of the agent"
+            },
+            {
+                "command": "vext.agent.theme",
+                "title": "Universal AI: Toggle the theme of the agent panel"
             }
         ]
     },
@@ -785,7 +835,7 @@
         "clean": "rimraf dist",
         "clean:all": "rimraf dist artifacts",
         "clean-build": "npm run clean && npm run bundle",
-        "compile": "npm run clean-build && npm run check-types && npm run lint",
+        "compile": "npm run clean-build && npm run check-types && npm run check-webview && npm run lint",
         "build": "npm run compile",
         "clean:cursor-cache": "node scripts/clean-extension-cache.mjs --id u2re-dev.vext --dry-run",
         "clean:cursor-cache:apply": "node scripts/clean-extension-cache.mjs --id u2re-dev.vext --apply",
@@ -799,6 +849,7 @@
         "watch-tests": "tsc -p . -w --outDir out",
         "pretest": "npm run compile-tests && npm run compile && npm run lint",
         "check-types": "tsc --noEmit",
+        "check-webview": "node scripts/check-webview.mjs",
         "lint": "eslint src --fix",
         "test": "vscode-test"
     },

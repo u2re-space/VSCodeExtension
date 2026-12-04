@@ -1,7 +1,16 @@
 //! use only TS types
 import type * as vscode from "vscode";
 
-export type ManagerTheme = "auto" | "light" | "dark" | "oled";
+/**
+ * The themes of the panels.
+ *
+ * `native` takes the colours of the theme of the editor itself: the webview gets the
+ * variables `--vscode-*` of the workbench, so the panel looks like a part of the editor
+ * and follows every theme of the user — light, dark, high contrast and any other.
+ *
+ * The other three are fixed schemes of their own: `light`, `dark` and `oled`.
+ */
+export type ManagerTheme = "auto" | "native" | "light" | "dark" | "oled";
 export type ManagerLayout = "compactMore";
 
 export interface ManagerUiConfig {
@@ -134,8 +143,20 @@ export const getFilteredActions = (cfg: ManagerUiConfig): ManagerActionDef[] => 
     });
 };
 
-export const resolveTheme = (vscodeAPI: typeof vscode, explicitTheme: ManagerTheme): "light" | "dark" | "oled" => {
-    if (explicitTheme === "light" || explicitTheme === "dark" || explicitTheme === "oled") {
+/**
+ * The theme of the panels.
+ *
+ * `native` is the scheme of the editor itself: the webview gets the variables
+ * `--vscode-*` of the workbench, so the panel follows the theme of the user without the
+ * extension knowing anything about it.
+ *
+ * `auto` follows the kind of the theme of the editor: a light theme gives `light`, every
+ * other theme gives `dark`.
+ *
+ * The three fixed schemes are `light`, `dark` and `oled`.
+ */
+export const resolveTheme = (vscodeAPI: typeof vscode, explicitTheme: ManagerTheme): "native" | "light" | "dark" | "oled" => {
+    if (explicitTheme === "native" || explicitTheme === "light" || explicitTheme === "dark" || explicitTheme === "oled") {
         return explicitTheme;
     }
     const kind = vscodeAPI.window.activeColorTheme?.kind;

@@ -1,4 +1,3 @@
-import { getManagerUiConfig, resolveTheme } from '../views/managerActions.ts';
 import { agentHtml } from './html.mjs';
 
 const nonce32 = () => {
@@ -25,7 +24,9 @@ export class AgentViewProvider {
         const nonce = nonce32();
         const cssHref = String(webview.asWebviewUri(vscode.Uri.joinPath(this._extensionUri, 'icons', 'webview.css')));
         const scriptHref = String(webview.asWebviewUri(vscode.Uri.joinPath(this._extensionUri, 'icons', 'agent.mjs')));
-        const theme = resolveTheme(vscode, getManagerUiConfig(vscode).theme);
+        // The theme of the panel: `native` follows the theme of the editor itself, so the
+        // panel looks like a part of the workbench and never fights with it.
+        const theme = this._session.theme?.() ?? 'native';
         webview.html = agentHtml({ cssHref, scriptHref, nonce, cspSource: webview.cspSource, theme });
         this._session.attach(webview);
         const disposable = webview.onDidReceiveMessage((message) => {

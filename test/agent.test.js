@@ -4,6 +4,8 @@ import os from 'os';
 import path from 'path';
 
 import { agentHtml } from '../src/agent/html.mjs';
+import { createAcpClient } from '../src/agent/acp.mjs';
+import { approvalKey, createApprovalGate } from '../src/agent/approval.mjs';
 import { createBus } from '../src/agent/bus.mjs';
 import { createCompleteClient, registerAgentCompletion } from '../src/agent/complete.mjs';
 import { createMcpClient } from '../src/agent/mcpclient.mjs';
@@ -269,8 +271,14 @@ suite('agent protocol', () => {
         assert.deepStrictEqual(toolResultFrame('q2', { error: ' Файл не найден ' }), { type: 'tool.result', requestId: 'q2', error: 'Файл не найден' });
     });
 
-    test('says hello with the name of the editor', () => {
-        assert.deepStrictEqual(helloFrame('tok'), { type: 'hello', role: 'client', token: 'tok', name: 'vscode' });
+    test('says hello with the name of the editor and the version of the protocol', () => {
+        assert.deepStrictEqual(helloFrame('tok'), {
+            type: 'hello',
+            role: 'client',
+            token: 'tok',
+            name: 'vscode',
+            protocol: '0.4',
+        });
         assert.strictEqual(CLIENT_NAME, 'vscode');
     });
 
@@ -278,15 +286,39 @@ suite('agent protocol', () => {
         const frame = toolsRegisterFrame();
         assert.strictEqual(frame.type, 'tools.register');
         const names = frame.tools.map((tool) => tool.name);
-        assert.deepStrictEqual(names.slice().sort(), PROCESSABLE.slice().sort());
+        // The tools of the editor are the names of the catalog of the server: the model
+        // asks for `replace_in_file`, and the editor holds exactly that name.
+        assert.deepStrictEqual(names.slice().sort(), protocolTest.CLIENT_TOOLS.map((tool) => tool.name).sort());
+        assert.ok(names.includes('replace_in_file'));
+        assert.ok(names.includes('copy_path'));
         assert.strictEqual(names.some((name) => name.includes('__')), false);
         for (const tool of frame.tools) {
             assert.strictEqual(typeof tool.description, 'string');
             assert.strictEqual(tool.parameters.type, 'object');
         }
-        assert.strictEqual(CLIENT_TOOLS.length, PROCESSABLE.length);
+        assert.strictEqual(CLIENT_TOOLS.length, protocolTest.CLIENT_TOOLS.length);
         const broken = toolsRegisterFrame([{ name: ' ' }, { name: 'x' }]);
         assert.deepStrictEqual(broken.tools, [{ name: 'x', description: '', parameters: { type: 'object', properties: {} } }]);
+    });
+
+    test('holds only the tools the server accepts', () => {
+        // The list of the claim is checked by the server against `PROCESSABLE_TOOLS`:
+        // a name outside it is an error, not a silence.
+        assert.deepStrictEqual(
+            PROCESSABLE.slice().sort(),
+            [
+                'copy_path',
+                'delete_file',
+                'list_files',
+                'read_file',
+                'replace_in_file',
+                'replace_text',
+                'run_command',
+                'run_script',
+                'search_files',
+                'write_file',
+            ].sort(),
+        );
     });
 
     test('reads the request of a tool of the editor', () => {
@@ -327,48 +359,42 @@ suite('agent protocol', () => {
         }
     });
 
-    test('sends a small document whole and windows a large one', () => {
+    test('sends the whole document and the true cursor', () => {
+        // The bridge of the server cuts the window around the caret itself
+        // (`agent/autocomplete.js`), so the frame carries the file as it is.
         const small = completionRequest({
-            id: '1', language: 'javascript', path: 'C:\\a.js', text: 'let a = ', cursor: { line: 0, character: 8 },
-            model: 'x-ai/grok-4.7',
+            id: '1', language: 'javascript', path: 'C:\\a.js', content: 'let a = ', cursor: { line: 0, character: 8 },
         });
-        assert.strictEqual(small.model, 'x-ai/grok-4.7');
+        assert.strictEqual(small.type, 'complete');
         assert.strictEqual(small.content, 'let a = ');
         assert.strictEqual(small.path, 'C:\\a.js');
         assert.strictEqual(small.cursor.line, 0);
-        const withContext = completionRequest({
-            id: '1', language: 'javascript', path: 'C:\\a.js', text: 'let a = ', cursor: { line: 0, character: 8 },
-            problems: [{ line: 0, character: 0, severity: 'error', source: 'eslint', message: 'oops' }],
-            validation: [{ line: 1, character: 0, severity: 'error', source: 'typescript', message: 'missing' }],
-            files: ['src/a.js', 'node_modules/pkg/index.js'],
-        });
-        assert.strictEqual(withContext.problems[0].source, 'eslint');
-        assert.strictEqual(withContext.validation[0].source, 'typescript');
-        assert.deepStrictEqual(withContext.files, ['src/a.js', 'node_modules/pkg/index.js']);
+        assert.strictEqual(small.cursor.character, 8);
+        // The contract of the bridge is closed: only the file, the caret, the path and
+        // the language.
+        assert.deepStrictEqual(
+            Object.keys(small).sort(),
+            ['content', 'cursor', 'id', 'language', 'path', 'type'],
+        );
         const headed = completionRequest({
             id: '4', language: 'javascript', path: 'C:\\a.js',
-            text: 'import x from "./x.js";\n\nconst n = ',
+            content: 'import x from "./x.js";\n\nconst n = ',
             cursor: { line: 2, character: 10 },
-            references: [{ path: 'src/util.js', language: 'javascript', content: 'export const n = 1;\n' }],
         });
-        assert.match(headed.header, /import x from "\.\/x\.js"/);
-        assert.strictEqual(headed.references[0].path, 'src/util.js');
-        assert.match(headed.references[0].content, /export const n/);
+        assert.strictEqual(headed.content, 'import x from "./x.js";\n\nconst n = ');
+        assert.strictEqual(headed.cursor.line, 2);
+        // A big file goes whole too: the window of the server is its business.
         const line = 'x'.repeat(80);
-        const lines = Array.from({ length: 4000 }, () => line);
-        const text = lines.join('\n');
+        const text = Array.from({ length: 4000 }, () => line).join('\n');
         assert.ok(Buffer.byteLength(text, 'utf8') > FULL_BYTES);
         const windowed = completionRequest({
-            id: '2', language: 'javascript', path: 'C:\\a.js', text, cursor: { line: 1000, character: 3 },
-            model: 'x-ai/grok-4.7',
+            id: '2', language: 'javascript', path: 'C:\\a.js', content: text, cursor: { line: 1000, character: 3 },
         });
-        assert.strictEqual(windowed.model, 'x-ai/grok-4.7');
-        assert.notStrictEqual(windowed.content, text);
-        assert.strictEqual(windowed.cursor.line, 200);
+        assert.strictEqual(windowed.content, text);
+        assert.strictEqual(windowed.cursor.line, 1000);
         assert.strictEqual(windowed.cursor.character, 3);
-        const huge = 'y'.repeat(900001);
         assert.strictEqual(completionRequest({
-            id: '3', language: 'plaintext', path: undefined, text: huge, cursor: { line: 0, character: 0 },
+            id: '3', language: 'plaintext', path: undefined, content: '', cursor: { line: 0, character: 0 },
         }), null);
     });
 
@@ -380,7 +406,6 @@ suite('agent protocol', () => {
 
     test('maps stream events and drops reasoning from the log', () => {
         assert.deepStrictEqual(panelMessageFromEvent({ type: 'text.delta', text: 'hi' }), { type: 'text', text: 'hi' });
-        assert.strictEqual(panelMessageFromEvent({ type: 'tool.exec.done', name: 'write', ok: true, summary: 'saved' }).type, 'log');
         assert.strictEqual(panelMessageFromEvent({ type: 'reasoning.delta', text: 'secret' }).type, 'status');
         assert.notStrictEqual(panelMessageFromEvent({ type: 'reasoning.delta', text: 'secret' }).type, 'log');
         assert.deepStrictEqual(panelMessageFromEvent({ type: 'processing.held', tools: ['read_file', 'write_file'] }), {
@@ -392,6 +417,28 @@ suite('agent protocol', () => {
         const ended = panelMessageFromHub({ type: 'run.ended', runId: 'r1', status: 'completed', exitCode: 0 });
         assert.strictEqual(ended.status, 'ended');
         assert.strictEqual(ended.exitCode, 0);
+    });
+
+    test('maps the life of a tool call to a card', () => {
+        // The server of the 0.3.0 publishes `tool.call.start`, `tool.args.done` and
+        // `tool.call.done`: the panel shows them as one card of the call.
+        const started = panelMessageFromEvent({ type: 'tool.call.start', name: 'write_file', callId: 'c1' });
+        assert.strictEqual(started.type, 'tool');
+        assert.strictEqual(started.phase, 'start');
+        assert.strictEqual(started.callId, 'c1');
+        assert.strictEqual(started.kind, 'write');
+        const args = panelMessageFromEvent({ type: 'tool.args.done', name: 'write_file', callId: 'c1', arguments: { path: 'a.js' } });
+        assert.strictEqual(args.phase, 'args');
+        assert.deepStrictEqual(args.args, { path: 'a.js' });
+        const done = panelMessageFromEvent({
+            type: 'tool.call.done', name: 'write_file', callId: 'c1', ok: true, summary: 'wrote a.js',
+            changes: [{ op: 'overwrite', path: 'a.js' }],
+        });
+        assert.strictEqual(done.phase, 'done');
+        assert.strictEqual(done.ok, true);
+        assert.deepStrictEqual(done.changes, [{ op: 'overwrite', path: 'a.js' }]);
+        // The old names of the monolith of the version 0.2 are still read.
+        assert.strictEqual(panelMessageFromEvent({ type: 'tool.exec.done', name: 'write_file', ok: true }).phase, 'done');
     });
 });
 
@@ -433,7 +480,7 @@ suite('agent bus', () => {
         });
         bus.connect({ url: 'ws://127.0.0.1:8765', token: 'tok' });
         FakeSocket.latest.open();
-        assert.deepStrictEqual(FakeSocket.latest.sent[0], { type: 'hello', role: 'client', token: 'tok', name: 'vscode' });
+        assert.deepStrictEqual(FakeSocket.latest.sent[0], { type: 'hello', role: 'client', token: 'tok', name: 'vscode', protocol: '0.4' });
         FakeSocket.latest.receive({ type: 'ready', runs: [] });
         assert.strictEqual(statuses.at(-1).state, 'ready');
         const result = bus.submit({ command: 'run', prompt: 'fix tests', cwd: 'C:\\work', approve: 'ask' });
@@ -540,7 +587,7 @@ suite('agent bus', () => {
         const pending = bus.submit({ command: 'run', prompt: 'fix tests', cwd: 'C:\\work', approve: 'ask' });
         assert.strictEqual(FakeSocket.latest.sent.some((frame) => frame.type === 'start'), false);
         FakeSocket.latest.open();
-        assert.deepStrictEqual(FakeSocket.latest.sent, [{ type: 'hello', role: 'client', token: 'tok', name: 'vscode' }]);
+        assert.deepStrictEqual(FakeSocket.latest.sent, [{ type: 'hello', role: 'client', token: 'tok', name: 'vscode', protocol: '0.4' }]);
         FakeSocket.latest.receive({ type: 'ready', runs: [] });
         const result = await pending;
         assert.strictEqual(result.frames[0].type, 'start');
@@ -737,7 +784,11 @@ suite('agent bus', () => {
         FakeSocket.latest.receive({ type: 'ready', runs: [] });
         const register = FakeSocket.latest.sent.find((frame) => frame.type === 'tools.register');
         assert.ok(register);
-        assert.deepStrictEqual(register.tools.map((tool) => tool.name).sort(), PROCESSABLE.slice().sort());
+        // The catalog of the editor holds the names of the catalog of the server.
+        assert.deepStrictEqual(
+            register.tools.map((tool) => tool.name).sort(),
+            protocolTest.CLIENT_TOOLS.map((tool) => tool.name).sort(),
+        );
         bus.close();
     });
 
@@ -1094,8 +1145,15 @@ suite('agent mcp server', () => {
 
     test('publishes exactly the tools the editor can run', () => {
         const published = protocolTest.CLIENT_TOOLS.map((tool) => tool.name).sort();
+        // The catalog of the editor holds the names of the catalog of the server: the
+        // model calls `vscode__replace_in_file`.
         assert.deepStrictEqual(published, toolNames().sort());
-        assert.deepStrictEqual(published, [...PROCESSABLE].sort());
+        // The list of the claim is wider by the old name of the monolith: the server
+        // accepts it and maps it to the name of the catalog itself.
+        for (const name of published) {
+            assert.ok(PROCESSABLE.includes(name), `the claim must hold ${name}`);
+        }
+        assert.ok(PROCESSABLE.includes('replace_text'));
         for (const tool of protocolTest.CLIENT_TOOLS) {
             assert.strictEqual(typeof tool.description, 'string');
             assert.ok(tool.description.length > 0);
@@ -1129,7 +1187,7 @@ suite('agent mcp server', () => {
 });
 
 suite('agent panel', () => {
-    test('renders the command buttons and a locked down csp', () => {
+    test('renders the modes of the work and a locked down csp', () => {
         const html = agentHtml({
             cssHref: 'https://vscode.local/webview.css',
             scriptHref: 'https://vscode.local/agent.mjs',
@@ -1138,20 +1196,39 @@ suite('agent panel', () => {
         });
         assert.match(html, /default-src 'none'/);
         assert.match(html, /script-src https:\/\/vscode\.local 'nonce-abc'/);
-        assert.match(html, /data-command="run"/);
-        assert.match(html, /data-command="ask"/);
-        assert.match(html, /data-command="chat"/);
-        assert.match(html, /data-command="image"/);
+        // The modes of the interface become the commands of the bus of the server.
+        assert.match(html, /data-mode="ask" data-command="ask"/);
+        assert.match(html, /data-mode="plan" data-command="ask"/);
+        assert.match(html, /data-mode="code" data-command="run"/);
+        assert.match(html, /data-mode="auto" data-command="run"/);
         assert.match(html, /id="reconnect"/);
         assert.match(html, /id="stop"/);
         assert.match(html, /id="cancel"/);
         assert.match(html, /id="prompt"/);
         assert.match(html, /id="log"/);
         assert.match(html, /agent-body/);
-        assert.match(html, /class="more-menu"/);
-        assert.match(html, /ph-rocket-launch/);
         assert.match(html, /ph-arrow-clockwise/);
-        assert.match(html, /actions-container/);
+        assert.match(html, /ph-paper-plane-tilt/);
+    });
+
+    test('takes the theme of the editor by default', () => {
+        const html = agentHtml({
+            cssHref: 'https://vscode.local/webview.css',
+            scriptHref: 'https://vscode.local/agent.mjs',
+            nonce: 'abc',
+            cspSource: 'https://vscode.local',
+        });
+        // The scheme `native` is the default: the panel takes the colours of the theme
+        // of the editor itself.
+        assert.match(html, /data-theme="native"/);
+        const light = agentHtml({
+            cssHref: 'a', scriptHref: 'b', nonce: 'c', cspSource: 'd', theme: 'light',
+        });
+        assert.match(light, /data-theme="light"/);
+        const broken = agentHtml({
+            cssHref: 'a', scriptHref: 'b', nonce: 'c', cspSource: 'd', theme: 'nonsense',
+        });
+        assert.match(broken, /data-theme="native"/);
     });
 });
 
@@ -1175,7 +1252,9 @@ suite('agent settings', () => {
         assert.strictEqual(settings.completionModel, 'minimax/minimax-m3.1-flash');
         assert.strictEqual(settings.command, 'ai');
         assert.strictEqual(settings.server, 'auto');
-        assert.deepStrictEqual(spawnArgs(settings), ['serve', '--port', '8765']);
+        // The shell of the 0.3.0 is a dashboard: the service runs headless.
+        assert.deepStrictEqual(spawnArgs({ ...settings, server: 'ai-serve' }), ['serve', '--headless', '--port', '8765']);
+        assert.deepStrictEqual(spawnArgs({ ...settings, server: 'ai' }), ['serve', '--port', '8765']);
         assert.deepStrictEqual(spawnArgs({ ...settings, port: 0 }), ['serve']);
         const env = spawnEnv({ PATH: 'C:\\bin' }, { ...settings, openaiApiKey: 'secret' });
         assert.strictEqual(env.OPENAI_BASE_URL, 'https://example.test/v1');
@@ -1245,7 +1324,7 @@ suite('agent settings', () => {
         };
     }
 
-    test('ghost text inserts at the cursor and sends the selected model', async () => {
+    test('ghost text inserts at the cursor and sends the whole document', async () => {
         let sent = null;
         const client = { request(body) { sent = body; return Promise.resolve('next'); } };
         const { vscode, provider } = host();
@@ -1258,16 +1337,24 @@ suite('agent settings', () => {
             {},
             { isCancellationRequested: false },
         );
-        assert.strictEqual(sent.model, 'x-ai/grok-4.7');
+        // The contract of the bridge of the 0.3.0: the file, the caret, the path and the
+        // language. The model of the completion is the setting of the server, not a
+        // field of the frame.
+        assert.strictEqual(sent.type, 'complete');
+        assert.strictEqual(sent.content, 'const n = ');
+        assert.strictEqual(sent.cursor.line, 0);
+        assert.strictEqual(sent.cursor.character, 10);
+        assert.strictEqual(sent.model, undefined);
         assert.strictEqual(sent.files, undefined);
         assert.strictEqual(sent.references, undefined);
+        assert.strictEqual(sent.problems, undefined);
         assert.strictEqual(items.items[0].insertText, 'next');
         assert.strictEqual(items.items[0].filterText, 'next');
         assert.deepStrictEqual(items.items[0].range.start, { line: 0, character: 10 });
         assert.deepStrictEqual(items.items[0].range.end, { line: 0, character: 10 });
     });
 
-    test('open editors are sent as references and the focused file is not repeated', async () => {
+    test('the whole document goes to the server, and the caret is the true one', async () => {
         let sent = null;
         const client = { request(body) { sent = body; return Promise.resolve('length'); } };
         const { vscode, provider } = host();
@@ -1293,10 +1380,10 @@ suite('agent settings', () => {
             {},
             { isCancellationRequested: false },
         );
-        assert.match(sent.header, /import x from "\.\/util\.js"/);
-        assert.strictEqual(sent.references.length, 1);
-        assert.strictEqual(sent.references[0].path, 'src/util.js');
-        assert.match(sent.references[0].content, /function total/);
+        assert.strictEqual(sent.content, 'import x from "./util.js";\n\nconst n = ');
+        assert.strictEqual(sent.path, 'C:\\work\\src\\a.js');
+        assert.strictEqual(sent.cursor.line, 2);
+        assert.strictEqual(sent.cursor.character, 10);
         assert.strictEqual(items.items[0].insertText, 'length');
         assert.deepStrictEqual(items.items[0].range.start, { line: 2, character: 10 });
         assert.deepStrictEqual(items.items[0].range.end, { line: 2, character: 10 });
@@ -1529,6 +1616,14 @@ suite('agent processing', () => {
                     isSymbolicLink: entry.isSymbolicLink(),
                 }));
             },
+            async copy(from, to, { isDirectory = false } = {}) {
+                if (isDirectory) {
+                    await fsp.cp(from, to, { recursive: true });
+                    return;
+                }
+                await fsp.mkdir(path.dirname(to), { recursive: true });
+                await fsp.copyFile(from, to);
+            },
             spawn() {
                 throw new Error('Терминал редактора недоступен.');
             },
@@ -1542,6 +1637,11 @@ suite('agent processing', () => {
         assert.doesNotMatch(launch, /node:fs|node:child_process|node:path/);
         const endpoint = fs.readFileSync(new URL('../src/agent/endpoint.mjs', import.meta.url), 'utf8');
         assert.doesNotMatch(endpoint, /node:fs|node:os|node:path/);
+        // The one exception is the transport of the Agent Client Protocol: the protocol
+        // is a stream of lines over the standard input of a child process, and there is
+        // no API of the editor that speaks it.
+        const acp = fs.readFileSync(new URL('../src/agent/acp.mjs', import.meta.url), 'utf8');
+        assert.doesNotMatch(acp, /node:fs|node:path/);
     });
 
     test('reads, edits, and deletes inside the work directory', async () => {
@@ -1747,5 +1847,292 @@ suite('agent processing', () => {
         assert.match(execution.line, /echo hi/);
         assert.match(ran.output, /hi/);
         assert.strictEqual(ran.summary, 'exit code 0');
+    });
+
+    test('copies a file and refuses a copy into itself', async () => {
+        const dir = temp();
+        try {
+            fs.writeFileSync(path.join(dir, 'a.txt'), 'hello');
+            const io = diskIo(dir);
+            const copied = await executeProcessing({
+                name: 'copy_path', args: { source: 'a.txt', destination: 'b.txt' },
+            }, io);
+            assert.deepStrictEqual(copied.changes, [{ op: 'create', path: 'b.txt' }]);
+            assert.strictEqual(fs.readFileSync(path.join(dir, 'b.txt'), 'utf8'), 'hello');
+            // The destination may not exist.
+            const again = await executeProcessing({
+                name: 'copy_path', args: { source: 'a.txt', destination: 'b.txt' },
+            }, io);
+            assert.match(again.error, /уже существует/);
+            // A folder into itself never ends.
+            fs.mkdirSync(path.join(dir, 'sub'));
+            const inside = await executeProcessing({
+                name: 'copy_path', args: { source: 'sub', destination: 'sub/inner' },
+            }, io);
+            assert.match(inside.error, /в саму себя/);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('searches the paths of the files when the text is not wanted', async () => {
+        const dir = temp();
+        try {
+            fs.mkdirSync(path.join(dir, 'src'));
+            fs.writeFileSync(path.join(dir, 'src', 'needle.js'), 'const a = 1;');
+            const io = diskIo(dir);
+            const byText = await executeProcessing({
+                name: 'search_files', args: { query: 'const a', path: null, regex: false, inContent: true },
+            }, io);
+            assert.match(byText.output, /src\/needle\.js:1/);
+            const byPath = await executeProcessing({
+                name: 'search_files', args: { query: 'needle', path: null, regex: false, inContent: false },
+            }, io);
+            assert.match(byPath.output, /src\/needle\.js/);
+            assert.doesNotMatch(byPath.output, /:1:/);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
+
+suite('agent approval', () => {
+    test('the reading tools go free and the writing ones ask', async () => {
+        const asked = [];
+        const gate = createApprovalGate({
+            ask: async (request) => {
+                asked.push(request.name);
+                return 'yes';
+            },
+        });
+        assert.strictEqual(gate.needs('read_file', 'read'), false);
+        assert.strictEqual(gate.needs('write_file', 'write'), true);
+        assert.strictEqual(gate.needs('run_command', 'exec'), true);
+        assert.strictEqual(await gate.request({ name: 'read_file', category: 'read' }), true);
+        assert.deepStrictEqual(asked, []);
+        assert.strictEqual(await gate.request({ name: 'write_file', category: 'write' }), true);
+        assert.deepStrictEqual(asked, ['write_file']);
+    });
+
+    test('a remembered decision lives for the tool and the category', async () => {
+        const asked = [];
+        const gate = createApprovalGate({
+            ask: async (request) => {
+                asked.push(request.name);
+                return 'always';
+            },
+        });
+        assert.strictEqual(await gate.request({ name: 'write_file', category: 'write' }), true);
+        assert.strictEqual(await gate.request({ name: 'write_file', category: 'write' }), true);
+        assert.deepStrictEqual(asked, ['write_file']);
+        // The decision of the writing of a file says nothing about the command.
+        assert.strictEqual(gate.needs('run_command', 'exec'), true);
+        assert.strictEqual(await gate.request({ name: 'run_command', category: 'exec' }), true);
+        assert.deepStrictEqual(asked, ['write_file', 'run_command']);
+        assert.strictEqual(gate.size(), 2);
+        gate.forget();
+        assert.strictEqual(gate.size(), 0);
+    });
+
+    test('a broken answer is a refusal', async () => {
+        const gate = createApprovalGate({
+            ask: async () => {
+                throw new Error('the panel is gone');
+            },
+        });
+        assert.strictEqual(await gate.request({ name: 'write_file', category: 'write' }), false);
+        const quiet = createApprovalGate({ ask: async () => 'no' });
+        assert.strictEqual(await quiet.request({ name: 'write_file', category: 'write' }), false);
+        assert.strictEqual(await quiet.request({ name: 'write_file', category: 'write' }), false);
+    });
+
+    test('the key of a decision names the tool and the category', () => {
+        assert.strictEqual(approvalKey('write_file', 'write'), 'write_file::write');
+    });
+});
+
+suite('agent acp', () => {
+    /** The child process of the agent: a stream of lines and a way to answer them. */
+    function fakeAgent() {
+        const state = { sent: [], killed: false, listeners: {}, stdin: [] };
+        const child = {
+            stdout: {
+                setEncoding() {},
+                on(event, listener) {
+                    state.listeners[`stdout:${event}`] = listener;
+                },
+            },
+            stderr: {
+                setEncoding() {},
+                on(event, listener) {
+                    state.listeners[`stderr:${event}`] = listener;
+                },
+            },
+            stdin: {
+                write(text) {
+                    state.stdin.push(text);
+                    return true;
+                },
+            },
+            on(event, listener) {
+                state.listeners[event] = listener;
+            },
+            kill() {
+                state.killed = true;
+            },
+        };
+        return { child, state };
+    }
+
+    /** The answer of the agent to the request that is waiting for it. */
+    function answer(state, result) {
+        const line = state.stdin[state.stdin.length - 1] ?? '';
+        const request = JSON.parse(line.trim());
+        state.listeners['stdout:data'](`${JSON.stringify({ jsonrpc: '2.0', id: request.id, result })}\n`);
+    }
+
+    test('greets the agent and opens a session', async () => {
+        const { child, state } = fakeAgent();
+        const messages = [];
+        const client = createAcpClient({
+            spawn: () => child,
+            onMessage: (message) => messages.push(message),
+        });
+        const connecting = client.connect();
+        // The greeting goes out first.
+        await Promise.resolve();
+        const hello = JSON.parse(state.stdin[0].trim());
+        assert.strictEqual(hello.method, 'initialize');
+        assert.strictEqual(hello.params.clientCapabilities.fs.readTextFile, true);
+        answer(state, { agentCapabilities: { promptCapabilities: { embeddedContext: true } } });
+        await Promise.resolve();
+        await Promise.resolve();
+        const opened = JSON.parse(state.stdin[1].trim());
+        assert.strictEqual(opened.method, 'session/new');
+        answer(state, { sessionId: 'sess_1', modes: { currentModeId: 'auto', availableModes: [{ id: 'auto' }] } });
+        await connecting;
+        assert.strictEqual(client.isOpen(), true);
+        assert.strictEqual(client.session(), 'sess_1');
+    });
+
+    test('the words of the user become a prompt of the session', async () => {
+        const { child, state } = fakeAgent();
+        const messages = [];
+        const client = createAcpClient({
+            spawn: () => child,
+            onMessage: (message) => messages.push(message),
+        });
+        const connecting = client.connect();
+        await Promise.resolve();
+        answer(state, { agentCapabilities: {} });
+        await Promise.resolve();
+        await Promise.resolve();
+        answer(state, { sessionId: 'sess_1' });
+        await connecting;
+        const prompting = client.prompt('fix the tests');
+        await Promise.resolve();
+        const request = JSON.parse(state.stdin[state.stdin.length - 1].trim());
+        assert.strictEqual(request.method, 'session/prompt');
+        assert.strictEqual(request.params.sessionId, 'sess_1');
+        assert.strictEqual(request.params.prompt[0].text, 'fix the tests');
+        answer(state, { stopReason: 'end_turn' });
+        await prompting;
+    });
+
+    test('the answer of the agent becomes the words of the panel', async () => {
+        const { child, state } = fakeAgent();
+        const messages = [];
+        const client = createAcpClient({
+            spawn: () => child,
+            onMessage: (message) => messages.push(message),
+        });
+        const connecting = client.connect();
+        await Promise.resolve();
+        answer(state, { agentCapabilities: {} });
+        await Promise.resolve();
+        await Promise.resolve();
+        answer(state, { sessionId: 'sess_1' });
+        await connecting;
+        state.listeners['stdout:data'](`${JSON.stringify({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: {
+                sessionId: 'sess_1',
+                update: { sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: 'готово' } },
+            },
+        })}\n`);
+        assert.deepStrictEqual(messages.at(-1), { type: 'text', text: 'готово' });
+    });
+
+    test('the file system of the editor answers the request of the agent', async () => {
+        const { child, state } = fakeAgent();
+        const read = [];
+        const client = createAcpClient({
+            spawn: () => child,
+            readTextFile: async (file) => {
+                read.push(file);
+                return 'the buffer';
+            },
+        });
+        const connecting = client.connect();
+        await Promise.resolve();
+        answer(state, { agentCapabilities: {} });
+        await Promise.resolve();
+        await Promise.resolve();
+        answer(state, { sessionId: 'sess_1' });
+        await connecting;
+        // The agent asks the **client** for the file: the editor answers it from the
+        // buffer, and the unsaved changes are what the model sees.
+        state.listeners['stdout:data'](`${JSON.stringify({
+            jsonrpc: '2.0',
+            id: 'req-1',
+            method: 'fs/read_text_file',
+            params: { sessionId: 'sess_1', path: 'src/a.js' },
+        })}\n`);
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        const answerLine = state.stdin.find((line) => line.includes('req-1'));
+        assert.ok(answerLine, 'the client must answer the request of the agent');
+        assert.deepStrictEqual(JSON.parse(answerLine.trim()).result, { content: 'the buffer' });
+        assert.deepStrictEqual(read, ['src/a.js']);
+    });
+
+    test('the question of the rights keeps the options of the agent', async () => {
+        const { child, state } = fakeAgent();
+        const messages = [];
+        const client = createAcpClient({
+            spawn: () => child,
+            onMessage: (message) => messages.push(message),
+        });
+        const connecting = client.connect();
+        await Promise.resolve();
+        answer(state, { agentCapabilities: {} });
+        await Promise.resolve();
+        await Promise.resolve();
+        answer(state, { sessionId: 'sess_1' });
+        await connecting;
+        state.listeners['stdout:data'](`${JSON.stringify({
+            jsonrpc: '2.0',
+            id: 'perm-1',
+            method: 'session/request_permission',
+            params: {
+                sessionId: 'sess_1',
+                toolCall: { toolCallId: 'call-1', title: 'wrote a.js', kind: 'edit' },
+                options: [
+                    { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+                    { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
+                ],
+            },
+        })}\n`);
+        const asked = messages.at(-1);
+        assert.strictEqual(asked.type, 'approval');
+        assert.strictEqual(asked.requestId, 'perm-1');
+        assert.strictEqual(asked.options.length, 2);
+        assert.strictEqual(client.permit('perm-1', 'allow-once'), true);
+        assert.strictEqual(client.permit('perm-1', 'allow-once'), false);
+        const answered = state.stdin.find((line) => line.includes('perm-1'));
+        assert.ok(answered);
+        assert.deepStrictEqual(JSON.parse(answered.trim()).result.outcome.optionId, 'allow-once');
     });
 });

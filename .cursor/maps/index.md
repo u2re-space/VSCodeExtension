@@ -11,6 +11,13 @@ Do not start with repo-wide Grep. Open one row, then search inside that file.
 | Manager webview client | `icons/actions.mjs` |
 | GPTunnel views | `src/web/webview.mjs` |
 | Agent WebSocket / completion | `src/agent/index.mjs` |
+| Bus frames / tool catalog | `src/agent/protocol.mjs` |
+| Tools of the editor | `src/agent/processing.mjs` |
+| Rights of the held tools | `src/agent/approval.mjs` |
+| ACP transport (optional) | `src/agent/acp.mjs` |
+| Agent panel HTML / client | `src/agent/html.mjs`, `icons/agent.mjs` |
+| Panel styles / themes | `icons/webview.css` |
+| Panel preview harness | `scripts/preview-agent.mjs` |
 | Symlink / relink | `src/explorer/symlink.ts` |
 | Custom explorer actions | `src/explorer/customActions.ts` |
 | HTML ↔ Markdown | `src/editor/markdown.ts` |
@@ -24,6 +31,6 @@ Do not start with repo-wide Grep. Open one row, then search inside that file.
 | Tests | `test/extension.test.js`, `test/symlink.test.js` |
 | Host extension cache | `scripts/clean-extension-cache.mjs` |
 
-Aliases: scan/modules → `manager.ts`; GPT → `src/web/webview.mjs`; junction → `symlink.ts`; katex → `mathcopy.ts`; turndown → `markdown.ts`; undo → `states.ts`.
+Aliases: scan/modules → `manager.ts`; GPT → `src/web/webview.mjs`; junction → `symlink.ts`; katex → `mathcopy.ts`; turndown → `markdown.ts`; undo → `states.ts`; bus → `agent/protocol.mjs`; completion → `agent/complete.mjs`.
 
 Exports, commands, persist keys: `.cursor/maps/src.md`.

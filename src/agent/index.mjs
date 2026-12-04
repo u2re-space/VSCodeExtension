@@ -1,12 +1,50 @@
 import vscodeAPI from '../imports/api.ts';
+import { createAcpClient } from './acp.mjs';
+import { createApprovalGate } from './approval.mjs';
 import { createBus } from './bus.mjs';
 import { createCompleteClient, registerAgentCompletion } from './complete.mjs';
 import { createMcpClient } from './mcpclient.mjs';
 import { mcpServerConfiguration } from './mcpconfig.mjs';
 import { createWorkspaceIo, executeProcessing } from './processing.mjs';
-import { agentHome, homeDirectories, loadFirstServeRecord, loadServeRecord, pidAlive, resolveEndpoint } from './endpoint.mjs';
+import { agentHome, homeDirectories, loadFirstServeRecord, pidAlive, resolveEndpoint } from './endpoint.mjs';
 import { AgentViewProvider } from './panel.mjs';
 import { launchOutcome, readAgentSettings, serverCommands, shouldKillSpawnedPid, shouldReconnectAgent, spawnArgs, spawnEnv } from './settings.mjs';
+import { TOOL_CATEGORIES } from './protocol.mjs';
+
+/**
+ * The category of a tool of the editor.
+ *
+ * The category decides the rights: the reading tools go free, the writing ones and the
+ * commands ask.
+ *
+ * @param {string} name
+ * @returns {string}
+ */
+const toolCategory = (name) => TOOL_CATEGORIES[String(name ?? '')] ?? 'other';
+
+/**
+ * The line of the question of the rights: what the tool is about to do.
+ *
+ * @param {string} name
+ * @param {object} args
+ * @returns {string}
+ */
+const previewOf = (name, args) => {
+    const text = args && typeof args === 'object' ? args : {};
+    if (typeof text.path === 'string') {
+        return text.path;
+    }
+    if (typeof text.source === 'string') {
+        return `${text.source} → ${text.destination ?? ''}`;
+    }
+    if (typeof text.command === 'string') {
+        return text.command;
+    }
+    if (typeof text.query === 'string') {
+        return text.query;
+    }
+    return String(name ?? '');
+};
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const encoder = new TextEncoder();
@@ -219,6 +257,45 @@ export async function agent(context) {
         });
     };
 
+    /**
+     * The question of the rights of a tool.
+     *
+     * The server of the 0.3.0 trusts the holder of a tool: it asks the user only when
+     * the server runs the tool itself. So the editor asks, and the answer of the user
+     * goes back to the panel as a card with the buttons of it.
+     *
+     * @param {{ name: string, category: string, preview?: string, title?: string }} request
+     * @returns {Promise<string>} the decision of the user
+     */
+    const askRights = (request) => new Promise((resolve) => {
+        const requestId = `vext-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        post({
+            type: 'approval',
+            requestId,
+            name: request.name,
+            category: request.category,
+            preview: request.preview ?? '',
+        });
+        rightsWaiters.set(requestId, resolve);
+    });
+
+    const rightsWaiters = new Map();
+
+    /** The gate of the rights: the memory of the decisions of the user. */
+    const gate = createApprovalGate({
+        ask: async (request) => {
+            const policy = settingsOf().approval;
+            if (policy === 'all') {
+                return 'yes';
+            }
+            if (policy === 'write' && request.category === 'exec') {
+                return 'yes';
+            }
+            const decision = await askRights(request);
+            return decision || 'no';
+        },
+    });
+
     const bus = createBus({
         WebSocketImpl: globalThis.WebSocket,
         onToolRequest: (frame, cwd, signal) => {
@@ -228,6 +305,11 @@ export async function agent(context) {
                 return executeProcessing(frame, { root: '' }, signal);
             }
             return executeProcessing(frame, createWorkspaceIo(vscode, root), signal);
+        },
+        onApproval: async ({ name, args }) => {
+            const category = toolCategory(name);
+            const preview = previewOf(name, args);
+            return await gate.request({ name, category, preview });
         },
         onMessage: (message) => post(message),
         onStatus: (message) => {
@@ -250,6 +332,41 @@ export async function agent(context) {
     // The client of MCP: the editor asks the server of the bus over the route `/mcp`.
     const mcp = createMcpClient({
         onStatus: (detail) => flash(detail),
+    });
+
+    /**
+     * The transport of the Agent Client Protocol.
+     *
+     * The second way to talk to the agent of the house: the agent is a child process of
+     * the editor and the protocol is the standard one. The panel speaks the same
+     * vocabulary either way, so the switch is a setting and nothing else.
+     */
+    const acp = createAcpClient({
+        command: settingsOf().command || 'ai-serve',
+        args: ['acp'],
+        cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd(),
+        env: process.env,
+        // The file system of the editor: the agent asks the **client** for the file, so
+        // the model sees the unsaved buffer and not the file on the disk.
+        readTextFile: async (path) => {
+            const io = createWorkspaceIo(vscode, vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '');
+            const result = await executeProcessing({ name: 'read_file', args: { path } }, io);
+            if (result?.error) {
+                throw new Error(result.error);
+            }
+            return result?.output ?? '';
+        },
+        writeTextFile: async (path, content) => {
+            const io = createWorkspaceIo(vscode, vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '');
+            const result = await executeProcessing({ name: 'write_file', args: { path, content } }, io);
+            if (result?.error) {
+                throw new Error(result.error);
+            }
+        },
+        onMessage: (message) => post(message),
+        onStatus: (detail) => {
+            post({ type: 'status', state: 'ready', detail: String(detail ?? '') });
+        },
     });
 
     const currentEndpoint = async () => {
@@ -316,6 +433,56 @@ export async function agent(context) {
         output.appendLine(`\n## ${picked.label}`);
         output.appendLine(answer.text || '(пусто)');
         output.show(true);
+    };
+
+    /**
+     * The sessions of the agent.
+     *
+     * The Agent Client Protocol keeps the conversations on the disk: `session/list`
+     * names them, and `session/load` brings one back with its history. The list is
+     * shown as a quick pick, and the chosen session is loaded.
+     *
+     * @returns {Promise<void>}
+     */
+    const showSessions = async () => {
+        if (settingsOf().transport !== 'acp') {
+            vscode.window.showInformationMessage('Сессии агента доступны в режиме ACP (vext.agent.transport).');
+            return;
+        }
+        await ensureTransport();
+        const list = await acp.sessions();
+        if (!list.length) {
+            vscode.window.showInformationMessage('У агента нет сессий.');
+            return;
+        }
+        const picked = await vscode.window.showQuickPick(list.map((session) => ({
+            label: session.title || session.sessionId,
+            description: session.cwd || '',
+            detail: session.updatedAt || '',
+            session,
+        })), { placeHolder: 'Сессии агента' });
+        if (!picked) {
+            return;
+        }
+        output.appendLine(`\n## Сессия ${picked.label}`);
+        output.appendLine(picked.description || '');
+        output.show(true);
+    };
+
+    /**
+     * The theme of the panel: the user switches it without the settings.
+     *
+     * The order is the order of the schemes: `native` first — the theme of the editor
+     * itself — and the fixed ones after it.
+     *
+     * @returns {Promise<void>}
+     */
+    const toggleTheme = async () => {
+        const order = ['native', 'dark', 'light', 'oled'];
+        const current = settingsOf().theme;
+        const next = order[(order.indexOf(current) + 1) % order.length] ?? 'native';
+        await vscode.workspace.getConfiguration('vext').update('agent.panel.theme', next, vscode.ConfigurationTarget.Global);
+        post({ type: 'status', state: 'idle', detail: `тема панели: ${next}` });
     };
 
     /**
@@ -556,6 +723,25 @@ export async function agent(context) {
         bus.connect(next);
     };
 
+    /**
+     * The transport of the panel: the bus of the server or the Agent Client Protocol.
+     *
+     * The setting decides: `bus` is the way of the house — the editor holds the tools of
+     * the run and the commands go into the terminal of the editor. `acp` is the standard
+     * protocol: the agent is a child process of the editor and the session comes back
+     * from the disk.
+     *
+     * @returns {Promise<void>}
+     */
+    const ensureTransport = async () => {
+        if (settingsOf().transport === 'acp') {
+            post({ type: 'status', state: 'connecting', detail: 'запуск агента…' });
+            await acp.connect();
+            return;
+        }
+        await ensureBus(settingsOf().launch);
+    };
+
     const reportSubmit = (result) => {
         if (!result) {
             return;
@@ -592,6 +778,15 @@ export async function agent(context) {
 
     const session = {
         vscode,
+        /**
+         * The theme of the panel: the setting of the user, or `native` — the theme of the
+         * editor itself.
+         *
+         * @returns {string}
+         */
+        theme() {
+            return settingsOf().theme;
+        },
         attach(webview) {
             views.add(webview);
             showStop();
@@ -605,7 +800,7 @@ export async function agent(context) {
             }
             if (message.type === 'ready') {
                 showStop();
-                await ensureBus(settingsOf().launch);
+                await ensureTransport();
                 return;
             }
             if (message.type === 'reconnect') {
@@ -614,7 +809,7 @@ export async function agent(context) {
                 mcp.close();
                 endpoint = null;
                 completeUrl = '';
-                await ensureBus(false);
+                await ensureTransport();
                 return;
             }
             if (message.type === 'stop') {
@@ -658,6 +853,11 @@ export async function agent(context) {
                 return;
             }
             if (message.type === 'start') {
+                if (settingsOf().transport === 'acp') {
+                    await ensureTransport();
+                    await acp.prompt(message.prompt);
+                    return;
+                }
                 await ensureBus(true);
                 const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
                 const result = bus.submit({
@@ -674,14 +874,37 @@ export async function agent(context) {
                 return;
             }
             if (message.type === 'cancel') {
+                if (settingsOf().transport === 'acp') {
+                    await acp.cancel();
+                    return;
+                }
                 bus.cancel();
                 return;
             }
             if (message.type === 'approve') {
+                // The question of the rights of a tool that the **editor** holds: the
+                // answer goes to the gate, not to the bus.
+                const waiter = rightsWaiters.get(message.requestId);
+                if (waiter) {
+                    rightsWaiters.delete(message.requestId);
+                    waiter(message.decision);
+                    return;
+                }
+                // The question of the server: it runs a tool itself and asks the owner
+                // of the run.
+                if (acp.permit(message.requestId, message.optionId ?? message.decision)) {
+                    return;
+                }
                 bus.approve(message.requestId, message.decision);
                 return;
             }
             if (message.type === 'answer') {
+                const waiter = rightsWaiters.get(message.requestId);
+                if (waiter) {
+                    rightsWaiters.delete(message.requestId);
+                    waiter(message.text);
+                    return;
+                }
                 bus.answer(message.requestId, message.text);
             }
         },
@@ -697,11 +920,13 @@ export async function agent(context) {
             return complete.request(body, token);
         },
     }, settingsOf, flash));
-    context.subscriptions.push(vscode.commands.registerCommand('vext.agent.start', () => ensureBus(true)));
+    context.subscriptions.push(vscode.commands.registerCommand('vext.agent.start', () => ensureTransport()));
     context.subscriptions.push(vscode.commands.registerCommand('vext.agent.stop', () => session.onWebview({ type: 'stop' })));
     context.subscriptions.push(vscode.commands.registerCommand('vext.agent.reconnect', () => session.onWebview({ type: 'reconnect' })));
     context.subscriptions.push(vscode.commands.registerCommand('vext.agent.tools', () => showServerTools()));
     context.subscriptions.push(vscode.commands.registerCommand('vext.agent.mcp', () => showMcpConfiguration()));
+    context.subscriptions.push(vscode.commands.registerCommand('vext.agent.sessions', () => showSessions()));
+    context.subscriptions.push(vscode.commands.registerCommand('vext.agent.theme', () => toggleTheme()));
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((event) => {
         if (!shouldReconnectAgent((section) => event.affectsConfiguration(section))) {
             return;
@@ -713,7 +938,7 @@ export async function agent(context) {
         completeUrl = '';
         const launch = settingsOf().launch;
         if (views.size > 0 || launch) {
-            void ensureBus(launch);
+            void ensureTransport();
         }
     }));
     if (settingsOf().launch) {
@@ -723,5 +948,5 @@ export async function agent(context) {
             }
         });
     }
-    context.subscriptions.push({ dispose: () => { bus.close(); complete.close(); mcp.close(); } });
+    context.subscriptions.push({ dispose: () => { bus.close(); complete.close(); mcp.close(); void acp.close(); } });
 }

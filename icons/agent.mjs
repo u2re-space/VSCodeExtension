@@ -1,12 +1,54 @@
 const vscode = acquireVsCodeApi();
-const status = document.getElementById('status');
-const log = document.getElementById('log');
-const approval = document.getElementById('approval');
-const approvalText = document.getElementById('approvalText');
-const approvalInput = document.getElementById('approvalInput');
-const approvalActions = document.getElementById('approvalActions');
-const prompt = document.getElementById('prompt');
-const stop = document.getElementById('stop');
+
+const dom = {
+    status: document.getElementById('status'),
+    dot: document.getElementById('dot'),
+    log: document.getElementById('log'),
+    alerts: document.getElementById('alerts'),
+    prompt: document.getElementById('prompt'),
+    send: document.getElementById('send'),
+    stop: document.getElementById('stop'),
+    cancel: document.getElementById('cancel'),
+    reconnect: document.getElementById('reconnect'),
+    composer: document.getElementById('composer'),
+};
+
+/** The state of the panel: the words, the cards of the tools and the mode. */
+const state = {
+    mode: 'auto',
+    running: false,
+    /** The cards of the tools, by the id of the call. */
+    tools: new Map(),
+    /** The text of the answer of the agent, that is still coming. */
+    answer: null,
+};
+
+const TOOL_GLYPH = {
+    list_files: 'list-bullets',
+    read_file: 'file',
+    search_files: 'magnifying-glass',
+    write_file: 'pencil-simple',
+    replace_in_file: 'pencil-simple',
+    replace_text: 'pencil-simple',
+    delete_file: 'trash',
+    copy_path: 'copy',
+    run_command: 'terminal-window',
+    run_script: 'terminal-window',
+};
+
+/** The words of a tool: the card of the call and the question о правах show them. */
+const TOOL_LABEL = {
+    list_files: 'список файлов',
+    read_file: 'чтение файла',
+    search_files: 'поиск',
+    write_file: 'запись файла',
+    replace_in_file: 'правка файла',
+    replace_text: 'правка файла',
+    delete_file: 'удаление файла',
+    copy_path: 'копирование',
+    run_command: 'команда',
+    run_script: 'скрипт',
+};
 
 const icon = (name) => {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -14,134 +56,383 @@ const icon = (name) => {
     svg.setAttribute('viewBox', '0 0 256 256');
     svg.setAttribute('aria-hidden', 'true');
     const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-    use.setAttribute('href', `#ph-${name}`);
+    use.setAttribute('href', `#ph-${TOOL_GLYPH[name] || 'sparkle'}`);
     svg.appendChild(use);
     return svg;
 };
 
-const choice = (decision, glyph, dangerous) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.title = decision;
-    button.setAttribute('aria-label', decision);
-    if (dangerous) {
-        button.classList.add('danger');
-    }
-    button.appendChild(icon(glyph));
-    return button;
+const scrollDown = () => {
+    dom.log.scrollTop = dom.log.scrollHeight;
 };
 
-const append = (className, text) => {
+const atBottom = () => {
+    const gap = dom.log.scrollHeight - dom.log.scrollTop - dom.log.clientHeight;
+    return gap < 48;
+};
+
+const showEmpty = () => {
+    if (dom.log.childElementCount > 0) {
+        return;
+    }
+    const note = document.createElement('div');
+    note.className = 'agent-empty';
+    note.textContent = 'Начните разговор с агентом: он читает файлы, ищет по проекту и выполняет команды в терминале редактора.';
+    dom.log.appendChild(note);
+};
+
+const clearEmpty = () => {
+    dom.log.querySelector('.agent-empty')?.remove();
+};
+
+/** A line of the log: a warning, an error, the usage of the tokens. */
+const line = (level, text) => {
+    clearEmpty();
     const row = document.createElement('div');
-    row.className = className || '';
+    row.className = 'agent-line';
+    row.dataset.level = level;
     row.textContent = text;
-    log.appendChild(row);
-    log.scrollTop = log.scrollHeight;
+    dom.log.appendChild(row);
+    scrollDown();
+};
+
+/**
+ * The failure of the agent: it goes to its own region.
+ *
+ * The conversation is polite — the words of the agent do not interrupt the screen
+ * reader. A failure is a different matter: the user must know about it at once.
+ */
+const alert = (text) => {
+    if (!dom.alerts) {
+        return;
+    }
+    dom.alerts.textContent = String(text ?? '');
+};
+
+/** The words of the agent. */
+const message = (role, text) => {
+    clearEmpty();
+    const row = document.createElement('div');
+    row.className = 'agent-msg';
+    row.dataset.role = role;
+    row.textContent = text;
+    dom.log.appendChild(row);
+    scrollDown();
+    return row;
+};
+
+/**
+ * The card of a tool.
+ *
+ * The card is created when the call starts and is filled when it ends: the id of the
+ * call is the key, so the arguments and the answer of one call land in one card.
+ */
+const toolCard = (payload) => {
+    const id = String(payload.callId ?? '');
+    let card = id ? state.tools.get(id) : null;
+    if (!card) {
+        clearEmpty();
+        card = document.createElement('div');
+        card.className = 'agent-tool';
+        card.dataset.kind = payload.kind || 'other';
+        card.dataset.name = payload.name || '';
+
+        const head = document.createElement('div');
+        head.className = 'agent-tool-head';
+        const glyph = document.createElement('span');
+        glyph.className = 'agent-tool-glyph';
+        glyph.appendChild(icon(payload.name));
+        const name = document.createElement('span');
+        name.className = 'agent-tool-name';
+        name.textContent = payload.label || payload.name || 'инструмент';
+        const summary = document.createElement('span');
+        summary.className = 'agent-tool-summary';
+        head.append(glyph, name, summary);
+        card.appendChild(head);
+
+        if (id) {
+            state.tools.set(id, card);
+        }
+        dom.log.appendChild(card);
+        scrollDown();
+    }
+    return card;
+};
+
+/** The arguments of the call: they arrive after the call has started. */
+const toolArgs = (payload) => {
+    const card = toolCard(payload);
+    card.querySelector('.agent-tool-args')?.remove();
+    const args = payload.args;
+    if (args === undefined || args === null) {
+        return;
+    }
+    // The arguments come as an object of the bus and as a text of the протокола ACP.
+    const text = typeof args === 'string'
+        ? args
+        : Object.entries(args)
+            .filter(([, value]) => value !== undefined && value !== null)
+            .map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`)
+            .join('\n');
+    if (!text) {
+        return;
+    }
+    const box = document.createElement('div');
+    box.className = 'agent-tool-args';
+    box.textContent = text;
+    card.appendChild(box);
+    scrollDown();
+};
+
+/** The end of the call: the answer, and the files it touched. */
+const toolDone = (payload) => {
+    const card = toolCard(payload);
+    card.dataset.status = payload.ok ? 'done' : 'failed';
+    const summary = card.querySelector('.agent-tool-summary');
+    if (summary) {
+        summary.textContent = payload.summary || (payload.ok ? 'готово' : 'ошибка');
+    }
+    const changes = Array.isArray(payload.changes) ? payload.changes : [];
+    if (changes.length) {
+        const box = document.createElement('div');
+        box.className = 'agent-tool-changes';
+        for (const change of changes) {
+            if (!change || typeof change.path !== 'string') {
+                continue;
+            }
+            const chip = document.createElement('span');
+            chip.className = 'agent-change';
+            chip.dataset.op = String(change.op || 'edit');
+            chip.textContent = change.path;
+            chip.title = change.path;
+            box.appendChild(chip);
+        }
+        if (box.childElementCount) {
+            card.appendChild(box);
+        }
+    }
+    scrollDown();
+};
+
+/**
+ * The question of the agent: the rights of a tool or a question of the model.
+ *
+ * The card of the question lives under the question itself: the answer of the user is
+ * next to the question.
+ */
+const ask = (payload, options) => {
+    clearEmpty();
+    const box = document.createElement('div');
+    box.className = 'agent-ask';
+
+    const text = document.createElement('div');
+    text.className = 'agent-ask-text';
+    text.textContent = options.text;
+    box.appendChild(text);
+
+    if (options.input) {
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'agent-input';
+        input.placeholder = options.placeholder || 'Ваш ответ';
+        input.setAttribute('aria-label', options.placeholder || 'Ваш ответ');
+        box.appendChild(input);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'agent-ask-actions';
+    for (const choice of options.choices) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = choice.label;
+        if (choice.danger) {
+            button.classList.add('danger');
+        }
+        button.addEventListener('click', () => {
+            const value = options.input ? input.value : choice.decision;
+            vscode.postMessage({
+                type: options.type,
+                requestId: payload.requestId,
+                // The решение of the gate of the editor is a decision of the house
+                // (`yes`, `no`, `always`, `abort`); the answer of the protocol of the
+                // agent is the id of the option it named.
+                ...(options.input ? { text: value } : { decision: value, optionId: value }),
+            });
+            box.remove();
+        });
+        actions.appendChild(button);
+    }
+    box.appendChild(actions);
+    dom.log.appendChild(box);
+    scrollDown();
+    return box;
+};
+
+/** The state of the agent: the dot, the word and the title. */
+const setState = (stateName, detail) => {
+    const text = detail || stateName;
+    dom.status.textContent = text;
+    dom.status.title = text;
+    dom.status.dataset.state = stateName;
+    dom.dot.dataset.state = stateName;
+};
+
+const setRunning = (running) => {
+    state.running = running;
+    dom.send.disabled = false;
 };
 
 document.getElementById('reconnect').addEventListener('click', () => {
     vscode.postMessage({ type: 'reconnect' });
 });
-stop.addEventListener('click', () => {
+
+dom.stop.addEventListener('click', () => {
     vscode.postMessage({ type: 'stop' });
 });
-document.getElementById('cancel').addEventListener('click', () => {
+
+dom.cancel.addEventListener('click', () => {
     vscode.postMessage({ type: 'cancel' });
 });
-document.getElementById('composer').addEventListener('submit', (event) => {
-    event.preventDefault();
-    const command = event.submitter?.dataset?.command;
-    if (!command) {
+
+dom.composer.addEventListener('click', (event) => {
+    const mode = event.target?.closest?.('.agent-mode');
+    if (!mode) {
         return;
     }
-    vscode.postMessage({ type: 'start', command, prompt: prompt.value });
+    event.preventDefault();
+    for (const button of dom.composer.querySelectorAll('.agent-mode')) {
+        button.setAttribute('aria-pressed', button === mode ? 'true' : 'false');
+    }
+    state.mode = mode.dataset.mode || 'auto';
+});
+
+dom.composer.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const text = dom.prompt.value.trim();
+    if (!text) {
+        return;
+    }
+    const button = dom.composer.querySelector(`.agent-mode[data-mode="${state.mode}"]`);
+    const command = button?.dataset.command || 'run';
+    vscode.postMessage({ type: 'start', command, prompt: text });
+    message('user', text);
+    dom.prompt.value = '';
+    dom.prompt.style.height = 'auto';
+    setRunning(true);
+});
+
+/** The composer grows with the text, up to the limit of the CSS. */
+dom.prompt.addEventListener('input', () => {
+    dom.prompt.style.height = 'auto';
+    dom.prompt.style.height = `${Math.min(dom.prompt.scrollHeight, 192)}px`;
+});
+
+dom.prompt.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        dom.composer.requestSubmit();
+    }
 });
 
 window.addEventListener('message', (event) => {
-    const message = event.data;
-    if (!message || typeof message.type !== 'string') {
+    const message_ = event.data;
+    if (!message_ || typeof message_.type !== 'string') {
         return;
     }
-    if (message.type === 'status') {
-        const text = message.detail || message.state;
-        status.textContent = text;
-        status.title = text;
-        return;
-    }
-    if (message.type === 'stopVisible') {
-        stop.hidden = !message.visible;
-        return;
-    }
-    if (message.type === 'text') {
-        const last = log.lastElementChild;
-        if (last && last.dataset.kind === 'text') {
-            last.textContent += message.text;
-        } else {
-            const row = document.createElement('div');
-            row.dataset.kind = 'text';
-            row.textContent = message.text;
-            log.appendChild(row);
-        }
-        log.scrollTop = log.scrollHeight;
-        return;
-    }
-    if (message.type === 'log') {
-        append(message.level, message.text);
-        return;
-    }
-    if (message.type === 'run' && message.status === 'ended') {
-        append('info', `завершено (${message.exitCode})`);
-        approval.hidden = true;
-        approvalText.textContent = '';
-        approvalInput.hidden = true;
-        approvalInput.value = '';
-        approvalActions.replaceChildren();
-        return;
-    }
-    if (message.type === 'approval') {
-        approval.hidden = false;
-        approvalInput.hidden = true;
-        approvalText.textContent = `${message.name || 'действие'} · ${message.category || ''} ${message.preview || ''}`.trim();
-        approvalActions.replaceChildren();
-        const choices = [
-            ['yes', 'check', false],
-            ['no', 'x', true],
-            ['always', 'shield-check', false],
-            ['abort', 'stop-circle', true],
-        ];
-        for (const [decision, glyph, dangerous] of choices) {
-            const button = choice(decision, glyph, dangerous);
-            button.addEventListener('click', () => {
-                vscode.postMessage({ type: 'approve', requestId: message.requestId, decision });
-                approval.hidden = true;
-            });
-            approvalActions.appendChild(button);
+    if (message_.type === 'status') {
+        setState(message_.state || 'idle', message_.detail || '');
+        // The failure of the agent interrupts: it goes to the assertive region.
+        if (message_.state === 'error' || message_.state === 'unauthorized') {
+            alert(message_.detail || message_.state);
+        } else if (message_.state === 'ready' || message_.state === 'idle') {
+            alert('');
         }
         return;
     }
-    if (message.type === 'question') {
-        approval.hidden = false;
-        approvalText.textContent = message.question;
-        approvalInput.hidden = false;
-        approvalInput.value = '';
-        approvalActions.replaceChildren();
-        const send = document.createElement('button');
-        send.type = 'button';
-        send.title = 'Ответить';
-        send.setAttribute('aria-label', 'Ответить');
-        send.appendChild(icon('paper-plane-tilt'));
-        send.addEventListener('click', () => {
-            vscode.postMessage({ type: 'answer', requestId: message.requestId, text: approvalInput.value });
-            approval.hidden = true;
-            approvalInput.hidden = true;
+    if (message_.type === 'stopVisible') {
+        dom.stop.hidden = !message_.visible;
+        return;
+    }
+    if (message_.type === 'text') {
+        clearEmpty();
+        if (!state.answer) {
+            state.answer = message('agent', '');
+        }
+        state.answer.textContent += message_.text;
+        scrollDown();
+        return;
+    }
+    if (message_.type === 'user') {
+        message('user', String(message_.text ?? ''));
+        return;
+    }
+    if (message_.type === 'tool') {
+        if (message_.phase === 'start') {
+            toolCard(message_);
+            return;
+        }
+        if (message_.phase === 'args') {
+            toolArgs(message_);
+            return;
+        }
+        if (message_.phase === 'done') {
+            toolDone(message_);
+            return;
+        }
+        return;
+    }
+    if (message_.type === 'log') {
+        if (message_.level === 'fail') {
+            alert(message_.text);
+            return;
+        }
+        line(message_.level || 'info', String(message_.text ?? ''));
+        return;
+    }
+    if (message_.type === 'run' && message_.status === 'ended') {
+        state.answer = null;
+        setRunning(false);
+        const result = message_.result === 'cancelled'
+            ? 'отменено'
+            : message_.result === 'failed'
+                ? 'ошибка'
+                : 'готово';
+        line('info', `Запуск ${result}${message_.exitCode ? ` (код ${message_.exitCode})` : ''}`);
+        return;
+    }
+    if (message_.type === 'approval') {
+        // The options may come from the agent of the протокола ACP: the agent names them,
+        // and the panel shows them as they are.
+        const options = Array.isArray(message_.options) && message_.options.length
+            ? message_.options
+            : [
+                { id: 'yes', label: 'Разрешить' },
+                { id: 'always', label: 'Всегда' },
+                { id: 'no', label: 'Отклонить', danger: true },
+                { id: 'abort', label: 'Прервать', danger: true },
+            ];
+        const title = TOOL_LABEL[String(message_.name ?? '')] ?? (message_.name || 'действие');
+        ask(message_, {
+            type: 'approve',
+            text: `${title}${message_.category ? ` · ${message_.category}` : ''} ${message_.preview || ''}`.trim(),
+            choices: options.map((option) => ({
+                label: option.label || option.id,
+                decision: option.id,
+                danger: option.kind === 'reject_once' || option.kind === 'reject_always',
+            })),
         });
-        approvalActions.append(send);
+        return;
+    }
+    if (message_.type === 'question') {
+        ask(message_, {
+            type: 'answer',
+            text: String(message_.question ?? ''),
+            input: true,
+            placeholder: 'Ваш ответ',
+            choices: [{ label: 'Ответить' }],
+        });
     }
 });
 
-const more = document.querySelector('.more-menu');
-more?.addEventListener('toggle', () => {
-    document.body.classList.toggle('has-more-overlay', Boolean(more.open));
-});
-
+showEmpty();
+setState('idle', 'не запущен');
 vscode.postMessage({ type: 'ready' });

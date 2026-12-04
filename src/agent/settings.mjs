@@ -33,10 +33,17 @@ const SERVER_PROGRAMS = Object.freeze({
  *
  * The first three are the models of the package `@u2ai/server`: the default one and the
  * chain of the fallback. The other ones belong to the monolith.
+ *
+ * A model may also be named by a **group** of the house (`group:small`) or by a family
+ * (`family:gemini`): the server resolves the name itself and picks the member that fits
+ * the work. So the list is open — the setting takes any text, and the server refuses
+ * the names it does not know.
  */
 const COMPLETION_MODELS = new Set([
     'minimax/minimax-m3.1-flash',
     'moonshotai/kimi-k3',
+    'moonshotai/kimi-k3.1-pro',
+    'google/gemini-4-hydrogen',
     'openai/gpt-5.1',
     'gpt-6-luna',
     'anthropic/claude-haiku-5-5',
@@ -51,6 +58,23 @@ const COMPLETION_MODELS = new Set([
 /** The model of the server by default. */
 export const DEFAULT_COMPLETION_MODEL = 'minimax/minimax-m3.1-flash';
 
+/**
+ * The themes of the agent panel.
+ *
+ * `native` takes the colours of the theme of the editor: the panel follows the theme of
+ * the user without the extension knowing anything about it.
+ */
+export const PANEL_THEMES = new Set(['native', 'light', 'dark', 'oled']);
+
+/**
+ * The policies of the rights of the tools the editor holds.
+ *
+ * `ask` — the editor asks the user about every writing tool and every command;
+ * `write` — the commands go free, the writing tools ask;
+ * `all` — everything the editor holds goes free (the server asks about the rest).
+ */
+export const APPROVAL_POLICIES = new Set(['ask', 'write', 'all']);
+
 export function readAgentSettings(get) {
     const portValue = get('vext.agent.port');
     const port = Number.isInteger(portValue) && portValue >= 0 && portValue <= 65535 ? portValue : 0;
@@ -62,6 +86,9 @@ export function readAgentSettings(get) {
     const completionModel = COMPLETION_MODELS.has(modelValue) ? modelValue : DEFAULT_COMPLETION_MODEL;
     const serverValue = get('vext.agent.server');
     const commandValue = typeof get('vext.agent.command') === 'string' ? get('vext.agent.command').trim() : '';
+    const themeValue = get('vext.agent.panel.theme');
+    const policyValue = get('vext.agent.panel.approval');
+    const transportValue = get('vext.agent.transport');
     return {
         port,
         token: typeof get('vext.agent.token') === 'string' ? get('vext.agent.token') : '',
@@ -76,6 +103,12 @@ export function readAgentSettings(get) {
         completionEnabled: get('vext.agent.completion.enabled') !== false,
         debounceMs,
         completionModel,
+        // The theme of the panel: `native` follows the theme of the editor.
+        theme: PANEL_THEMES.has(themeValue) ? themeValue : 'native',
+        // The rights of the tools the editor holds for itself.
+        approval: APPROVAL_POLICIES.has(policyValue) ? policyValue : 'ask',
+        // The transport of the panel: the bus of the server or the Agent Client Protocol.
+        transport: transportValue === 'acp' ? 'acp' : 'bus',
     };
 }
 
@@ -106,6 +139,12 @@ export function serverCommands(settings) {
 
 export function spawnArgs(settings) {
     const args = ['serve'];
+    // The shell of the 0.3.0 is a dashboard for a terminal. The extension starts the
+    // service in the **headless** mode: the worker owns the ordinary stdout and stderr,
+    // and the dashboard of the house is not drawn in the terminal of the editor.
+    if (settings.server === 'ai-serve') {
+        args.push('--headless');
+    }
     if (settings.port > 0) {
         args.push('--port', String(settings.port));
     }

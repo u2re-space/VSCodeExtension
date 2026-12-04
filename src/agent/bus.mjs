@@ -15,7 +15,7 @@ import {
 
 export function createBus({ WebSocketImpl, schedule = (cb)=>{
     return queueMicrotask?.(cb);
-}, clearSchedule = clearTimeout, onMessage, onStatus, onToolRequest = null }) {
+}, clearSchedule = clearTimeout, onMessage, onStatus, onToolRequest = null, onApproval = null }) {
     let socket = null;
     let endpoint = null;
     let generation = 0;
@@ -28,6 +28,9 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
     let pending = null;
     let submitted = null;
     let toolsRefused = false;
+    let protocol = '';
+    /** The frames the client sent: the check of the server reads them. */
+    const sentFrames = [];
     const runDirs = new Map();
     const inflight = new Set();
     const claimed = new Set();
@@ -57,6 +60,22 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
         inflight.add(controller);
         try {
             const cwd = controller.runId ? (runDirs.get(controller.runId) ?? '') : '';
+            // The rights of the tool: the server trusts the holder, so the holder asks
+            // the user itself.
+            if (onApproval) {
+                const allowed = await onApproval({
+                    name: String(frame.name ?? ''),
+                    args: frame.args ?? {},
+                    runId: controller.runId,
+                });
+                if (controller.signal.aborted || gen !== generation) {
+                    return;
+                }
+                if (!allowed) {
+                    send(toolResultFrame(frame.requestId, { error: 'Пользователь не разрешил инструмент.' }));
+                    return;
+                }
+            }
             const result = onToolRequest
                 ? await onToolRequest(frame, cwd, controller.signal)
                 : { error: 'Обработка инструмента недоступна.' };
@@ -87,6 +106,20 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
         try {
             // The call of a tool of the editor may come outside a run: the work folder
             // is the folder of the workspace.
+            if (onApproval) {
+                const allowed = await onApproval({
+                    name: request.name,
+                    args: request.args,
+                    runId: '',
+                });
+                if (controller.signal.aborted || gen !== generation) {
+                    return;
+                }
+                if (!allowed) {
+                    send(toolResultFrame(request.requestId, { error: 'Пользователь не разрешил инструмент.' }));
+                    return;
+                }
+            }
             const result = onToolRequest
                 ? await onToolRequest({ name: request.name, args: request.args }, '', controller.signal)
                 : { error: 'Обработка инструмента недоступна.' };
@@ -143,6 +176,7 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
         if (!hubReady || !socket || socket.readyState !== 1) {
             return false;
         }
+        sentFrames.push(frame);
         socket.send(JSON.stringify(frame));
         return true;
     };
@@ -228,7 +262,9 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
             if (gen !== generation) {
                 return;
             }
-            ws.send(JSON.stringify(helloFrame(endpoint.token)));
+            const hello = helloFrame(endpoint.token);
+            sentFrames.push(hello);
+            ws.send(JSON.stringify(hello));
         };
         ws.onmessage = (event) => {
             if (gen !== generation) {
@@ -243,6 +279,9 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
             if (frame.type === 'ready') {
                 delay = 0;
                 hubReady = true;
+                // The server answers with the version of the protocol it speaks: the
+                // panel shows it, so the user knows which server he talks to.
+                protocol = typeof frame.protocol === 'string' ? frame.protocol : protocol;
                 status('ready', endpoint.url);
                 forgetRunIfAbsent(frame.runs);
                 if (Array.isArray(frame.runs)) {
@@ -372,6 +411,25 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
         },
         resetPhase() {
             phase = 'idle';
+        },
+        /**
+         * The version of the protocol the server speaks.
+         *
+         * @returns {string}
+         */
+        protocol() {
+            return protocol;
+        },
+        /**
+         * The frames the client sent.
+         *
+         * The check of the server reads them: the frames of the extension must be the
+         * frames of the server, and the proof of it is the traffic itself.
+         *
+         * @returns {object[]}
+         */
+        sent() {
+            return sentFrames;
         },
         submit(input) {
             const stored = {

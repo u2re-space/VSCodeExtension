@@ -1,16 +1,37 @@
 import { acceptCompletion, completionRequest } from './protocol.mjs';
 
+/**
+ * The line of the caret over this size is not sent to the model.
+ *
+ * The limit is the one of the bridge of the server (`MAX_LINE_BYTES` of
+ * `agent/autocomplete.js`): the editor asks before the server refuses.
+ */
+const MAX_LINE_BYTES = 512 * 1024;
+
+/**
+ * The pause before the question of the completion.
+ *
+ * The pause lets the typing of the user settle: every keystroke cancels the question
+ * that is on its way. A pause of nothing is no pause at all — the timer would delay the
+ * answer by a whole tick of the event loop for nothing.
+ *
+ * @param {number} ms
+ * @param {{ isCancellationRequested?: boolean, onCancellationRequested?: Function }|undefined} token
+ * @returns {Promise<boolean>} whether the wait was cancelled
+ */
 function wait(ms, token) {
+    if (token?.isCancellationRequested) {
+        return Promise.resolve(true);
+    }
+    if (!(ms > 0)) {
+        return Promise.resolve(false);
+    }
     return new Promise((resolve) => {
         const timer = setTimeout(() => resolve(false), ms);
         const cancel = () => {
             clearTimeout(timer);
             resolve(true);
         };
-        if (token?.isCancellationRequested) {
-            cancel();
-            return;
-        }
         token?.onCancellationRequested?.(cancel);
     });
 }
@@ -209,22 +230,6 @@ export function createCompleteClient({ WebSocketImpl, onStatus, fetchImpl = glob
     };
 }
 
-const SEVERITY = ['error', 'warning', 'info', 'hint'];
-
-function editorDiagnostics(vscode, document) {
-    if (typeof vscode.languages?.getDiagnostics !== 'function') {
-        return [];
-    }
-    const list = vscode.languages.getDiagnostics(document.uri) ?? [];
-    return list.slice(0, 24).map((item) => ({
-        line: item.range?.start?.line ?? 0,
-        character: item.range?.start?.character ?? 0,
-        severity: SEVERITY[item.severity] ?? 'info',
-        source: typeof item.source === 'string' ? item.source : '',
-        message: String(item.message ?? ''),
-    }));
-}
-
 function offsetIn(text, position) {
     const lines = String(text ?? '').split('\n');
     const line = Math.min(Math.max(position?.line ?? 0, 0), Math.max(0, lines.length - 1));
@@ -279,39 +284,6 @@ export function liveInsertion({ insertText, snapshot, anchor, liveText, liveCurs
     };
 }
 
-function relativePath(root, fsPath) {
-    const full = String(fsPath ?? '').replace(/\\/g, '/');
-    const base = String(root ?? '').replace(/\\/g, '/').replace(/\/$/, '');
-    if (!full || !base) {return full;}
-    const prefix = `${base}/`;
-    if (full.toLowerCase().startsWith(prefix.toLowerCase())) {return full.slice(prefix.length);}
-    return full;
-}
-
-function openReferences(vscode, document) {
-    const editors = vscode.window?.visibleTextEditors;
-    if (!Array.isArray(editors)) {return [];}
-    const root = vscode.workspace?.workspaceFolders?.[0]?.uri?.fsPath ?? '';
-    const out = [];
-    for (const editor of editors) {
-        const doc = editor?.document;
-        if (!doc || sameDocument(doc, document)) {continue;}
-        const scheme = doc.uri?.scheme;
-        if (scheme !== 'file' && scheme !== 'untitled') {continue;}
-        const raw = typeof doc.getText === 'function' ? String(doc.getText() ?? '') : '';
-        const content = raw.split('\n').slice(0, 40).join('\n').trim();
-        if (!content) {continue;}
-        const full = scheme === 'file' ? doc.uri.fsPath : (doc.uri.path || '');
-        out.push({
-            path: relativePath(root, full),
-            language: typeof doc.languageId === 'string' ? doc.languageId : '',
-            content,
-        });
-        if (out.length >= 4) {break;}
-    }
-    return out;
-}
-
 function cursorNow(vscode, document, anchor, version) {
     const editor = vscode.window?.activeTextEditor;
     const active = editor?.selection?.active;
@@ -320,6 +292,24 @@ function cursorNow(vscode, document, anchor, version) {
     }
     if (document.version === version) {return anchor;}
     return null;
+}
+
+/**
+ * The guard of the size of the document.
+ *
+ * The bridge of the server refuses a line of the caret that is longer than half a
+ * megabyte (`MAX_LINE_BYTES` of `agent/autocomplete.js`). The editor asks before the
+ * server does: a refusal of the server is an error in the panel, and the user would see
+ * nothing at all.
+ *
+ * @param {string} text
+ * @param {{ line: number, character: number }} cursor
+ * @returns {boolean} whether the document may be sent
+ */
+export function completionFits(text, cursor) {
+    const lines = String(text ?? '').split('\n');
+    const line = Math.min(Math.max(cursor?.line ?? 0, 0), Math.max(0, lines.length - 1));
+    return Buffer.byteLength(lines[line] ?? '', 'utf8') <= MAX_LINE_BYTES;
 }
 
 export function registerAgentCompletion(vscode, client, getSettings, onError) {
@@ -344,17 +334,18 @@ export function registerAgentCompletion(vscode, client, getSettings, onError) {
                 try {
                     const id = String(++seq);
                     const filePath = document.uri.scheme === 'file' ? document.uri.fsPath : undefined;
-                    const diagnostics = editorDiagnostics(vscode, document);
+                    if (!completionFits(snapshot, anchor)) {
+                        return { items: [] };
+                    }
+                    // The bridge of the server takes the **whole** document and cuts the
+                    // window around the caret itself. So the frame carries the file as it
+                    // is, and the caret is the place of it in the file.
                     const body = completionRequest({
                         id,
                         language: document.languageId,
                         path: filePath,
-                        text: snapshot,
+                        content: snapshot,
                         cursor: anchor,
-                        model: settings.completionModel,
-                        problems: diagnostics,
-                        validation: diagnostics,
-                        references: openReferences(vscode, document),
                     });
                     if (!body) {
                         return { items: [] };
@@ -373,8 +364,11 @@ export function registerAgentCompletion(vscode, client, getSettings, onError) {
                         return undefined;
                     }
                     const liveCursor = cursorNow(vscode, document, anchor, version);
+                    // The answer of the server is already the text to insert: it cut the
+                    // fence and the echo of the buffer itself (`fitInsertion`). A second
+                    // trim here would eat the indentation of the insertion.
                     const placed = liveCursor && liveInsertion({
-                        insertText: text?.trim?.() || text,
+                        insertText: text,
                         snapshot,
                         anchor,
                         liveText: document.getText(),
