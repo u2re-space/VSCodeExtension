@@ -29,34 +29,19 @@ const SERVER_PROGRAMS = Object.freeze({
 });
 
 /**
- * The models of the servers.
+ * The model of the completion by default.
  *
- * The first three are the models of the package `@u2ai/server`: the default one and the
- * chain of the fallback. The other ones belong to the monolith.
+ * The completion is a small action — the insertion of a few characters — and the model
+ * of the agent is a different one: the agent does the work, the completion answers the
+ * caret. So the two are separate, and the completion has its own model.
  *
- * A model may also be named by a **group** of the house (`group:small`) or by a family
- * (`family:gemini`): the server resolves the name itself and picks the member that fits
- * the work. So the list is open — the setting takes any text, and the server refuses
- * the names it does not know.
+ * The setting takes **any** name: the server knows the models of its gateways and
+ * refuses the names it does not know. A model of a gateway that the house does not know
+ * yet still works — the editor has no reason to stand in the way of it. A **group**
+ * (`group:small`) or a **family** (`family:gemini`) lets the server pick the member that
+ * fits the work.
  */
-const COMPLETION_MODELS = new Set([
-    'minimax/minimax-m3.1-flash',
-    'moonshotai/kimi-k3',
-    'moonshotai/kimi-k3.1-pro',
-    'google/gemini-4-hydrogen',
-    'openai/gpt-5.1',
-    'gpt-6-luna',
-    'anthropic/claude-haiku-5-5',
-    'qwen/qwen3.8-omni-flash',
-    'qwen/qwen3.8-flash',
-    'z-ai/glm-5.3-flash',
-    'x-ai/grok-4.7',
-    'gemini-3.8-flash',
-    'deepseek/deepseek-v4.1-flash',
-]);
-
-/** The model of the server by default. */
-export const DEFAULT_COMPLETION_MODEL = 'minimax/minimax-m3.1-flash';
+export const DEFAULT_COMPLETION_MODEL = 'deepseek/deepseek-v4.1-flash';
 
 /**
  * The themes of the agent panel.
@@ -83,7 +68,11 @@ export function readAgentSettings(get) {
     const debounceMs = Math.max(50, parsedDebounce);
     const approveValue = get('vext.agent.approve');
     const modelValue = get('vext.agent.completion.model');
-    const completionModel = COMPLETION_MODELS.has(modelValue) ? modelValue : DEFAULT_COMPLETION_MODEL;
+    // The model of the completion is any text: the server knows the models of its
+    // gateways, and the editor has no reason to refuse a name it does not know.
+    const completionModel = typeof modelValue === 'string' && modelValue.trim()
+        ? modelValue.trim()
+        : DEFAULT_COMPLETION_MODEL;
     const serverValue = get('vext.agent.server');
     const commandValue = typeof get('vext.agent.command') === 'string' ? get('vext.agent.command').trim() : '';
     const themeValue = get('vext.agent.panel.theme');

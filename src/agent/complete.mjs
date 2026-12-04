@@ -340,12 +340,16 @@ export function registerAgentCompletion(vscode, client, getSettings, onError) {
                     // The bridge of the server takes the **whole** document and cuts the
                     // window around the caret itself. So the frame carries the file as it
                     // is, and the caret is the place of it in the file.
+                    //
+                    // The model of the completion is the one of the user: it is separate
+                    // from the model of the agent, and the frame names it.
                     const body = completionRequest({
                         id,
                         language: document.languageId,
                         path: filePath,
                         content: snapshot,
                         cursor: anchor,
+                        model: settings.completionModel,
                     });
                     if (!body) {
                         return { items: [] };

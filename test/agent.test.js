@@ -370,12 +370,30 @@ suite('agent protocol', () => {
         assert.strictEqual(small.path, 'C:\\a.js');
         assert.strictEqual(small.cursor.line, 0);
         assert.strictEqual(small.cursor.character, 8);
-        // The contract of the bridge is closed: only the file, the caret, the path and
-        // the language.
+        // The contract of the bridge is closed: only the file, the caret, the path, the
+        // language and the model.
         assert.deepStrictEqual(
             Object.keys(small).sort(),
             ['content', 'cursor', 'id', 'language', 'path', 'type'],
         );
+        // The model of the completion is the one of the user, and it goes in the frame:
+        // the model of the completion is separate from the model of the agent.
+        const withModel = completionRequest({
+            id: '5', language: 'javascript', path: 'C:\\a.js', content: 'let a = ',
+            cursor: { line: 0, character: 8 }, model: 'deepseek/deepseek-v4.1-flash',
+        });
+        assert.strictEqual(withModel.model, 'deepseek/deepseek-v4.1-flash');
+        const withGroup = completionRequest({
+            id: '6', language: 'javascript', content: 'let a = ',
+            cursor: { line: 0, character: 8 }, model: 'group:small',
+        });
+        assert.strictEqual(withGroup.model, 'group:small');
+        // An empty model is no model: the server asks its own.
+        const withoutModel = completionRequest({
+            id: '7', language: 'javascript', content: 'let a = ',
+            cursor: { line: 0, character: 8 }, model: '   ',
+        });
+        assert.strictEqual(withoutModel.model, undefined);
         const headed = completionRequest({
             id: '4', language: 'javascript', path: 'C:\\a.js',
             content: 'import x from "./x.js";\n\nconst n = ',
@@ -1249,7 +1267,7 @@ suite('agent settings', () => {
         const settings = readAgentSettings((key) => values.get(key));
         assert.strictEqual(settings.port, 8765);
         assert.strictEqual(settings.debounceMs, 350);
-        assert.strictEqual(settings.completionModel, 'minimax/minimax-m3.1-flash');
+        assert.strictEqual(settings.completionModel, 'deepseek/deepseek-v4.1-flash');
         assert.strictEqual(settings.command, 'ai');
         assert.strictEqual(settings.server, 'auto');
         // The shell of the 0.3.0 is a dashboard: the service runs headless.
@@ -1264,9 +1282,18 @@ suite('agent settings', () => {
         assert.strictEqual(untouched.OPENAI_API_KEY, undefined);
     });
 
-    test('an unrecognized completion model setting falls back to the model of the server', () => {
-        const settings = readAgentSettings((key) => (key === 'vext.agent.completion.model' ? 'nope' : undefined));
-        assert.strictEqual(settings.completionModel, 'minimax/minimax-m3.1-flash');
+    test('an empty completion model falls back to the model of the server', () => {
+        const settings = readAgentSettings((key) => (key === 'vext.agent.completion.model' ? '  ' : undefined));
+        assert.strictEqual(settings.completionModel, 'deepseek/deepseek-v4.1-flash');
+    });
+
+    test('the completion model is any name the server knows', () => {
+        // The list of the setting is a suggestion: a model of a gateway that the house
+        // does not know yet still works, and the server refuses the names it does not.
+        const settings = readAgentSettings((key) => (key === 'vext.agent.completion.model' ? 'some/new-model-v2' : undefined));
+        assert.strictEqual(settings.completionModel, 'some/new-model-v2');
+        const group = readAgentSettings((key) => (key === 'vext.agent.completion.model' ? 'group:small' : undefined));
+        assert.strictEqual(group.completionModel, 'group:small');
     });
 
     test('tries the package first and the monolith after', () => {
@@ -1337,14 +1364,14 @@ suite('agent settings', () => {
             {},
             { isCancellationRequested: false },
         );
-        // The contract of the bridge of the 0.3.0: the file, the caret, the path and the
-        // language. The model of the completion is the setting of the server, not a
-        // field of the frame.
+        // The contract of the bridge of the 0.3.0: the file, the caret, the path, the
+        // language and the model. The model of the completion is the one of the user,
+        // and it is separate from the model of the agent.
         assert.strictEqual(sent.type, 'complete');
         assert.strictEqual(sent.content, 'const n = ');
         assert.strictEqual(sent.cursor.line, 0);
         assert.strictEqual(sent.cursor.character, 10);
-        assert.strictEqual(sent.model, undefined);
+        assert.strictEqual(sent.model, 'x-ai/grok-4.7');
         assert.strictEqual(sent.files, undefined);
         assert.strictEqual(sent.references, undefined);
         assert.strictEqual(sent.problems, undefined);
@@ -1547,22 +1574,11 @@ suite('agent settings', () => {
         assert.strictEqual(pkg.contributes.configuration.properties['vext.agent.launch'].default, false);
         assert.strictEqual(pkg.contributes.configuration.properties['vext.agent.completion.debounceMs'].default, 350);
         const completionModel = pkg.contributes.configuration.properties['vext.agent.completion.model'];
-        assert.strictEqual(completionModel.default, 'minimax/minimax-m3.1-flash');
-        assert.deepStrictEqual(completionModel.enum, [
-            'minimax/minimax-m3.1-flash',
-            'moonshotai/kimi-k3',
-            'openai/gpt-5.1',
-            'gpt-6-luna',
-            'anthropic/claude-haiku-5-5',
-            'qwen/qwen3.8-omni-flash',
-            'qwen/qwen3.8-flash',
-            'z-ai/glm-5.3-flash',
-            'x-ai/grok-4.7',
-            'gemini-3.8-flash',
-            'deepseek/deepseek-v4.1-flash',
-        ]);
-        assert.match(completionModel.description, /gemini-3\.8-flash may be expensive/);
-        assert.match(completionModel.description, /deepseek\/deepseek-v4\.1-flash is expensive/);
+        // The model of the completion is separate from the model of the agent.
+        assert.strictEqual(completionModel.default, 'deepseek/deepseek-v4.1-flash');
+        assert.ok(completionModel.enum.includes('deepseek/deepseek-v4.1-flash'));
+        assert.ok(completionModel.enum.includes('group:small'));
+        assert.match(completionModel.description, /separate from the model of the agent/);
         const server = pkg.contributes.configuration.properties['vext.agent.server'];
         assert.deepStrictEqual(server.enum, ['auto', 'ai-serve', 'ai']);
         assert.strictEqual(server.default, 'auto');

@@ -519,14 +519,18 @@ export function completionHeader(text, cursorLine) {
  * around the cursor is cut by the server itself (`agent/autocomplete.js`). So the frame
  * holds the document as it is, and the cursor is the place of the caret in it.
  *
+ * The frame may name the **model** of the completion: the model of the user is the model
+ * of the ghost text, and it is separate from the model of the agent. The server asks its
+ * own model when the frame says nothing.
+ *
  * The extra context of the old protocol — the diagnostics, the references, the header —
  * is not a part of the contract of the 0.3.0 any more: the bridge reads only `content`,
- * `cursor`, `path` and `language`. So the frame carries only what it reads.
+ * `cursor`, `path`, `language` and `model`. So the frame carries only what it reads.
  *
- * @param {{ id: string, language: string, path: string|undefined, content: string, cursor: { line: number, character: number } }} input
+ * @param {{ id: string, language: string, path: string|undefined, content: string, cursor: { line: number, character: number }, model?: string }} input
  * @returns {object|null}
  */
-export function completionRequest({ id, language, path: filePath, content, cursor }) {
+export function completionRequest({ id, language, path: filePath, content, cursor, model }) {
     const text = String(content ?? '');
     if (!text) {
         return null;
@@ -542,6 +546,9 @@ export function completionRequest({ id, language, path: filePath, content, curso
     };
     if (filePath) {
         body.path = filePath;
+    }
+    if (typeof model === 'string' && model.trim()) {
+        body.model = model.trim();
     }
     return body;
 }

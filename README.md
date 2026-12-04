@@ -115,7 +115,12 @@ The reading tools never ask: the files of the workspace are read freely.
 | `vext.agent.openaiApiKey` | empty | `OPENAI_API_KEY` for a server this extension starts. |
 | `vext.agent.completion.enabled` | `true` | The ghost text of the completion. |
 | `vext.agent.completion.debounceMs` | `350` | The wait after the last edit before the request of the completion. |
-| `vext.agent.completion.model` | `minimax/minimax-m3.1-flash` | The model of the completion. The first three of the list are the models of `@u2ai/server`. |
+| `vext.agent.completion.model` | `deepseek/deepseek-v4.1-flash` | The model of the ghost text. It is **separate** from the model of the agent: the completion is a small action, the agent does the work. Any name works — the server refuses the models it does not know. A group (`group:small`) or a family (`family:gemini`) lets the server pick the member that fits the work. |
+
+The model of the agent is the setting of the server (`model` in `~/.ai-serve/config.json`),
+and the model of the completion is `completion.model` of the same file. The two are
+separate on purpose: the agent reads the project and writes the files, the completion
+answers the caret.
 
 The default model of the server is `minimax/minimax-m3.1-flash`; the server falls back to
 `moonshotai/kimi-k3` and `openai/gpt-5.1` when the model of the run is not free.
@@ -123,10 +128,10 @@ The default model of the server is `minimax/minimax-m3.1-flash`; the server fall
 The ghost text comes over the WebSocket of the bus. When the bus does not answer the
 request, the extension takes the HTTP route `/v1/complete` of the same server.
 
-The frame of the completion carries the **whole** document and the true place of the
-caret: the bridge of the server cuts the window around the caret itself, and the answer
-of the server is already the text to insert — the fence and the echo of the buffer are
-gone.
+The frame of the completion carries the **whole** document, the true place of the caret
+and the model of the completion: the bridge of the server cuts the window around the
+caret itself, and the answer of the server is already the text to insert — the fence and
+the echo of the buffer are gone.
 
 ---
 
@@ -234,6 +239,8 @@ cd submodules/u2ai-server && node bin/ai-serve.js serve --headless --port 8765
 node scripts/check-server.mjs ws://127.0.0.1:8765 <token>
 # the frame of the completion against the real bridge
 node scripts/check-complete.mjs ws://127.0.0.1:8765 <token>
+# the model of the frame reaches the bridge
+node scripts/check-completion-model.mjs ws://127.0.0.1:8765 <token>
 ```
 
 The token is the one of the file `serve.json` of the home of the server.
