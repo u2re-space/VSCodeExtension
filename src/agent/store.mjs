@@ -1,0 +1,271 @@
+/**
+ * @file src/agent/store.mjs
+ * @module agent/store
+ * @purpose The memory of the panel: the dialogs of the past and the quick settings.
+ *
+ *   The panel of the agent is a conversation, and a conversation that is lost when the
+ *   editor closes is a conversation that never happened. So the panel keeps two things
+ *   in the **state of the extension** (`globalState` of the host):
+ *
+ *   - the **dialogs** of the past: the questions of the user and the answers of the
+ *     agent, with the cards of the tools between them;
+ *   - the **quick settings**: the model, the mode of the work and the scheme of the
+ *     panel — the things the user picks often.
+ *
+ *   The state of the extension is the right place for it: it survives the restart of
+ *   the editor, it is per machine and not per project, and it is written by the host of
+ *   the editor — so it works on `vscode-remote:` as well as on the local machine.
+ *
+ *   The dialogs are kept **bounded**: the panel shows the last of them, and the state of
+ *   the extension is not a place for a diary. The cap is the one of the panel, and the
+ *   oldest dialogs go first.
+ *
+ * @depends none
+ * @usedBy agent/index
+ * @exports createStore, DIALOG_LIMIT, SETTINGS_KEY, DIALOGS_KEY
+ * @ai.tags store, state, dialogs
+ * @ai.hint pure
+ */
+
+/** How many dialogs are kept. */
+export const DIALOG_LIMIT = 30;
+
+/** The key of the quick settings in the state of the extension. */
+export const SETTINGS_KEY = 'vext.agent.panel.quick';
+
+/** The key of the dialogs in the state of the extension. */
+export const DIALOGS_KEY = 'vext.agent.panel.dialogs';
+
+/**
+ * The quick settings of the panel.
+ *
+ * @typedef {{ model: string, completionModel: string, mode: string, theme: string }} QuickSettings
+ */
+
+/** The quick settings by default: the model of the house and the mode `auto`. */
+export const DEFAULT_QUICK = Object.freeze({
+    model: '',
+    completionModel: '',
+    mode: 'auto',
+    theme: 'native',
+});
+
+/**
+ * The cleaner of the quick settings.
+ *
+ * The state of the extension is a file on the disk, and a file may be old or broken. So
+ * every value is checked before it is used, and a broken one becomes the default.
+ *
+ * @param {unknown} value
+ * @returns {QuickSettings}
+ */
+export function readQuick(value) {
+    const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+    const text = (key) => {
+        const item = source[key];
+        return typeof item === 'string' ? item.trim() : '';
+    };
+    const mode = text('mode');
+    const theme = text('theme');
+    return {
+        model: text('model'),
+        completionModel: text('completionModel'),
+        mode: mode || DEFAULT_QUICK.mode,
+        theme: theme || DEFAULT_QUICK.theme,
+    };
+}
+
+/**
+ * The cleaner of a dialog.
+ *
+ * A dialog is a list of the parts of it: the words of the user, the words of the agent,
+ * the cards of the tools and the lines of the log. Only the parts that the panel knows
+ * are kept, and the size of them is bounded — the state of the extension is not a place
+ * for a diary.
+ *
+ * @param {unknown} value
+ * @returns {object|null}
+ */
+export function readDialog(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return null;
+    }
+    const id = typeof value.id === 'string' ? value.id : '';
+    const title = typeof value.title === 'string' ? value.title : '';
+    const at = typeof value.at === 'string' ? value.at : '';
+    if (!id) {
+        return null;
+    }
+    const parts = [];
+    const list = Array.isArray(value.parts) ? value.parts : [];
+    for (const part of list) {
+        const clean = readPart(part);
+        if (clean) {
+            parts.push(clean);
+        }
+        if (parts.length >= 200) {
+            break;
+        }
+    }
+    return { id, title, at, parts };
+}
+
+/**
+ * The cleaner of a part of a dialog.
+ *
+ * @param {unknown} value
+ * @returns {object|null}
+ */
+function readPart(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return null;
+    }
+    const kind = typeof value.kind === 'string' ? value.kind : '';
+    const text = typeof value.text === 'string' ? value.text.slice(0, 20000) : '';
+    if (kind === 'user' || kind === 'agent') {
+        return text ? { kind, text } : null;
+    }
+    if (kind === 'line') {
+        const level = typeof value.level === 'string' ? value.level : 'info';
+        return text ? { kind, level, text } : null;
+    }
+    if (kind === 'tool') {
+        const name = typeof value.name === 'string' ? value.name : '';
+        const label = typeof value.label === 'string' ? value.label : '';
+        const summary = typeof value.summary === 'string' ? value.summary : '';
+        const ok = value.ok !== false;
+        const changes = Array.isArray(value.changes)
+            ? value.changes.filter((change) => change && typeof change.path === 'string').slice(0, 20)
+            : [];
+        if (!name) {
+            return null;
+        }
+        return { kind, name, label, summary, ok, changes };
+    }
+    return null;
+}
+
+/**
+ * The memory of the panel.
+ *
+ * The store is thin on purpose: the state of the extension is a key-value store, and
+ * the store knows the keys of the panel and the shape of what it keeps.
+ *
+ * @param {{ get: Function, update: Function }} memento the state of the extension
+ * @returns {{ quick: Function, saveQuick: Function, dialogs: Function, saveDialogs: Function, addDialog: Function, removeDialog: Function, clear: Function }}
+ */
+export function createStore(memento) {
+    const read = (key, fallback) => {
+        try {
+            const value = memento?.get?.(key);
+            return value === undefined ? fallback : value;
+        } catch {
+            return fallback;
+        }
+    };
+
+    const write = (key, value) => {
+        try {
+            return memento?.update?.(key, value);
+        } catch {
+            return Promise.resolve(undefined);
+        }
+    };
+
+    return {
+        /**
+         * The quick settings of the panel.
+         *
+         * @returns {QuickSettings}
+         */
+        quick() {
+            return readQuick(read(SETTINGS_KEY, null));
+        },
+
+        /**
+         * Save the quick settings.
+         *
+         * @param {QuickSettings} value
+         * @returns {Promise<void>}
+         */
+        saveQuick(value) {
+            return write(SETTINGS_KEY, readQuick(value));
+        },
+
+        /**
+         * The dialogs of the past: the newest first.
+         *
+         * @returns {object[]}
+         */
+        dialogs() {
+            const list = read(DIALOGS_KEY, []);
+            const out = [];
+            for (const item of Array.isArray(list) ? list : []) {
+                const dialog = readDialog(item);
+                if (dialog) {
+                    out.push(dialog);
+                }
+                if (out.length >= DIALOG_LIMIT) {
+                    break;
+                }
+            }
+            return out;
+        },
+
+        /**
+         * Save the dialogs.
+         *
+         * @param {object[]} list
+         * @returns {Promise<void>}
+         */
+        saveDialogs(list) {
+            const out = [];
+            for (const item of Array.isArray(list) ? list : []) {
+                const dialog = readDialog(item);
+                if (dialog) {
+                    out.push(dialog);
+                }
+                if (out.length >= DIALOG_LIMIT) {
+                    break;
+                }
+            }
+            return write(DIALOGS_KEY, out);
+        },
+
+        /**
+         * Add a dialog to the memory. The newest one is the first.
+         *
+         * @param {object} dialog
+         * @returns {Promise<void>}
+         */
+        async addDialog(dialog) {
+            const clean = readDialog(dialog);
+            if (!clean) {
+                return;
+            }
+            const list = this.dialogs().filter((item) => item.id !== clean.id);
+            list.unshift(clean);
+            await this.saveDialogs(list);
+        },
+
+        /**
+         * Forget a dialog.
+         *
+         * @param {string} id
+         * @returns {Promise<void>}
+         */
+        async removeDialog(id) {
+            const list = this.dialogs().filter((item) => item.id !== String(id ?? ''));
+            await this.saveDialogs(list);
+        },
+
+        /**
+         * Forget everything.
+         *
+         * @returns {Promise<void>}
+         */
+        async clear() {
+            await write(DIALOGS_KEY, []);
+        },
+    };
+}

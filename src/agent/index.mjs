@@ -8,6 +8,7 @@ import { createMcpClient } from './mcpclient.mjs';
 import { mcpServerConfiguration } from './mcpconfig.mjs';
 import { readModelCatalog } from './models.mjs';
 import { createWorkspaceIo, executeProcessing } from './processing.mjs';
+import { createStore } from './store.mjs';
 import { agentHome, homeDirectories, loadFirstServeRecord, pidAlive, resolveEndpoint } from './endpoint.mjs';
 import { AgentViewProvider } from './panel.mjs';
 import { launchOutcome, readAgentSettings, serverCommands, shouldKillSpawnedPid, shouldReconnectAgent, spawnArgs, spawnEnv } from './settings.mjs';
@@ -235,7 +236,86 @@ export async function agent(context) {
 
     const settingsOf = () => readAgentSettings((key) => vscode.workspace.getConfiguration().get(key));
 
+    /**
+     * The memory of the panel: the dialogs of the past and the quick settings.
+     *
+     * The state of the extension is the place for it — it survives the restart of the
+     * editor, and it is written by the host, so it works on a remote machine too.
+     */
+    const store = createStore(context.globalState);
+
+    /**
+     * The dialog that is being written.
+     *
+     * The panel tells the host what it shows, and the host keeps it: the questions of
+     * the user, the answers of the agent and the cards of the tools between them.
+     */
+    let dialog = null;
+
+    /** The part of the dialog that the message of the panel makes. */
+    const partOf = (message) => {
+        if (!message || typeof message.type !== 'string') {
+            return null;
+        }
+        if (message.type === 'user' && typeof message.text === 'string') {
+            return { kind: 'user', text: message.text };
+        }
+        if (message.type === 'textDone' && typeof message.text === 'string' && message.text.trim()) {
+            return { kind: 'agent', text: message.text };
+        }
+        if (message.type === 'log' && typeof message.text === 'string') {
+            return { kind: 'line', level: message.level ?? 'info', text: message.text };
+        }
+        if (message.type === 'tool' && message.phase === 'done' && message.name) {
+            return {
+                kind: 'tool',
+                name: message.name,
+                label: message.label ?? '',
+                summary: message.summary ?? '',
+                ok: message.ok !== false,
+                changes: Array.isArray(message.changes) ? message.changes : [],
+            };
+        }
+        return null;
+    };
+
+    /** The dialog begins with the question of the user. */
+    const beginDialog = (text) => {
+        const title = String(text ?? '').trim().slice(0, 80) || 'диалог';
+        dialog = {
+            id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+            title,
+            at: new Date().toISOString(),
+            parts: [],
+        };
+    };
+
+    /** The dialog is over: it goes into the memory. */
+    const endDialog = async () => {
+        if (!dialog) {
+            return;
+        }
+        const finished = dialog;
+        dialog = null;
+        if (!finished.parts.length) {
+            return;
+        }
+        await store.addDialog(finished);
+    };
+
     const post = (message) => {
+        // The dialog of the panel is kept as it goes.
+        const part = partOf(message);
+        if (part) {
+            if (!dialog) {
+                beginDialog('');
+            }
+            dialog.parts.push(part);
+            // The answer of the agent is the end of the dialog.
+            if (part.kind === 'agent') {
+                void endDialog();
+            }
+        }
         for (const webview of views) {
             webview.postMessage(message);
         }
@@ -290,6 +370,21 @@ export async function agent(context) {
 
     const rightsWaiters = new Map();
 
+    /**
+     * The file system of the workspace, with the settings of the agent.
+     *
+     * The terminal of the agent keeps its commands out of the history of the system —
+     * unless the user wants them there.
+     *
+     * @param {string} root
+     * @returns {object}
+     */
+    const workspaceIo = (root) => {
+        const io = createWorkspaceIo(vscode, root);
+        io.suppressHistory = settingsOf().terminalHistory !== 'persist';
+        return io;
+    };
+
     /** The gate of the rights: the memory of the decisions of the user. */
     const gate = createApprovalGate({
         ask: async (request) => {
@@ -313,7 +408,7 @@ export async function agent(context) {
             if (!root) {
                 return executeProcessing(frame, { root: '' }, signal);
             }
-            return executeProcessing(frame, createWorkspaceIo(vscode, root), signal);
+            return executeProcessing(frame, workspaceIo(root), signal);
         },
         onApproval: async ({ name, args }) => {
             const category = toolCategory(name);
@@ -358,7 +453,7 @@ export async function agent(context) {
         // The file system of the editor: the agent asks the **client** for the file, so
         // the model sees the unsaved buffer and not the file on the disk.
         readTextFile: async (path) => {
-            const io = createWorkspaceIo(vscode, vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '');
+            const io = workspaceIo(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '');
             const result = await executeProcessing({ name: 'read_file', args: { path } }, io);
             if (result?.error) {
                 throw new Error(result.error);
@@ -366,7 +461,7 @@ export async function agent(context) {
             return result?.output ?? '';
         },
         writeTextFile: async (path, content) => {
-            const io = createWorkspaceIo(vscode, vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '');
+            const io = workspaceIo(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '');
             const result = await executeProcessing({ name: 'write_file', args: { path, content } }, io);
             if (result?.error) {
                 throw new Error(result.error);
@@ -858,17 +953,24 @@ export async function agent(context) {
                 await ensureTransport();
                 // The catalog of the models: the panel shows the list of the house.
                 const catalog = await modelCatalog();
+                // The quick settings of the panel: the choice of the user of the last
+                // time is the choice of this time.
+                const quick = store.quick();
                 post({
                     type: 'models',
                     agent: catalog.agent,
                     completion: catalog.completion,
-                    // The choices of the user: the setting is the default, the panel
-                    // changes it for the next question.
+                    // The choices of the user: the quick settings come first, and the
+                    // settings of the extension after them.
                     selected: {
-                        agent: settingsOf().model,
-                        completion: settingsOf().completionModel,
+                        agent: quick.model || settingsOf().model,
+                        completion: quick.completionModel || settingsOf().completionModel,
                     },
+                    // The mode of the work: the choice of the user of the last time.
+                    mode: quick.mode || 'auto',
                 });
+                // The dialogs of the past.
+                post({ type: 'dialogs', dialogs: store.dialogs() });
                 return;
             }
             if (message.type === 'models') {
@@ -883,6 +985,34 @@ export async function agent(context) {
                         completion: settingsOf().completionModel,
                     },
                 });
+                return;
+            }
+            if (message.type === 'user') {
+                // The question of the user begins the dialog: it is what the panel
+                // shows, and what the memory keeps.
+                beginDialog(message.text);
+                return;
+            }
+            if (message.type === 'quick') {
+                // The quick settings of the panel: the model, the mode and the scheme.
+                await store.saveQuick(message.value);
+                return;
+            }
+            if (message.type === 'dialogs') {
+                // The dialogs of the past: the panel shows the list of them.
+                post({ type: 'dialogs', dialogs: store.dialogs() });
+                return;
+            }
+            if (message.type === 'dialog') {
+                // One dialog of the past: the panel shows it again.
+                const wanted = String(message.id ?? '');
+                const found = store.dialogs().find((item) => item.id === wanted) ?? null;
+                post({ type: 'dialog', dialog: found });
+                return;
+            }
+            if (message.type === 'forget') {
+                await store.removeDialog(message.id);
+                post({ type: 'dialogs', dialogs: store.dialogs() });
                 return;
             }
             if (message.type === 'attach') {
@@ -957,6 +1087,12 @@ export async function agent(context) {
             if (message.type === 'start') {
                 if (settingsOf().transport === 'acp') {
                     await ensureTransport();
+                    // The mode of the work: the protocol has its own modes, and the
+                    // mode carries its own budget of the turns.
+                    const wanted = typeof message.mode === 'string' ? message.mode.trim() : '';
+                    if (wanted) {
+                        await acp.setMode(wanted);
+                    }
                     await acp.prompt(message.prompt);
                     return;
                 }
@@ -974,6 +1110,12 @@ export async function agent(context) {
                         : settingsOf().model,
                     // The attachments of the question: the pictures and the files.
                     attachments: Array.isArray(message.attachments) ? message.attachments : [],
+                    // The budget of the turns of the run: the mode of the panel knows
+                    // how much the work needs, and the server has one budget for
+                    // every run.
+                    maxTurns: Number.isSafeInteger(message.maxTurns) && message.maxTurns > 0
+                        ? message.maxTurns
+                        : undefined,
                 });
                 if (result && typeof result.then === 'function') {
                     reportSubmit(await result);

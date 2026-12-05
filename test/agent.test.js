@@ -15,7 +15,7 @@ import { createEditorToolProvider } from '../src/agent/mcpproxy.mjs';
 import { mcpServerConfiguration } from '../src/agent/mcpconfig.mjs';
 import { modelNames, modelOptions, readModelCatalog } from '../src/agent/models.mjs';
 import { __agentTest } from '../src/agent/endpoint.mjs';
-import { createWorkspaceIo, executeProcessing, toolNames } from '../src/agent/processing.mjs';
+import { createWorkspaceIo, executeProcessing, historyLine, historyPreamble, toolNames } from '../src/agent/processing.mjs';
 import { __agentTest as protocolTest } from '../src/agent/protocol.mjs';
 import { launchOutcome, readAgentSettings, serverCommands, shouldKillSpawnedPid, shouldReconnectAgent, spawnArgs, spawnEnv } from '../src/agent/settings.mjs';
 
@@ -273,6 +273,28 @@ suite('agent protocol', () => {
         const bare = submissionFrame({ command: 'run', prompt: 'fix', cwd: 'C:\\work', approve: 'ask', phase: 'idle' });
         assert.strictEqual(bare.frames[0].images, undefined);
         assert.strictEqual(bare.frames[0].files, undefined);
+    });
+
+    test('the run carries the budget of the turns of the mode', () => {
+        // The budget of the turns: the work of the project needs many of them, and the
+        // server has one budget for every run — the flat 24 of the house. So the client
+        // names the budget of the mode in the frame.
+        const withBudget = submissionFrame({
+            command: 'run', prompt: 'fix', cwd: 'C:\\work', approve: 'ask', phase: 'idle',
+            maxTurns: 40,
+        });
+        assert.strictEqual(withBudget.frames[0].maxTurns, 40);
+        // No budget in the frame: the house keeps its own.
+        const without = submissionFrame({ command: 'run', prompt: 'fix', cwd: 'C:\\work', approve: 'ask', phase: 'idle' });
+        assert.strictEqual(without.frames[0].maxTurns, undefined);
+        // A broken budget is no budget: the server must not see a nonsense.
+        for (const bad of [0, -1, 1.5, '40', NaN, Infinity]) {
+            const frame = submissionFrame({
+                command: 'run', prompt: 'fix', cwd: 'C:\\work', approve: 'ask', phase: 'idle',
+                maxTurns: bad,
+            }).frames[0];
+            assert.strictEqual(frame.maxTurns, undefined, `the budget ${bad} must not go out`);
+        }
     });
 
     test('sends chat follow-ups as input', () => {
@@ -2146,6 +2168,63 @@ suite('agent processing', () => {
         }, io);
         assert.ok(created, 'the terminal must be made');
         assert.notStrictEqual(created.hideFromUser, true, 'the terminal of the agent must be visible');
+    });
+
+    test('the commands of the agent stay out of the history of the system', async () => {
+        // The command of the agent goes into the terminal with a **space** in front of
+        // it, and the shell is taught to keep the lines that start with a space out of
+        // the history. The terminal is transient, so the shell of the agent does not
+        // come back with the next start of the editor.
+        const sent = [];
+        let created = null;
+        const vscode = {
+            Uri: {
+                file: (file) => ({ fsPath: file, scheme: 'file' }),
+                joinPath: (base, ...parts) => ({ fsPath: [base.fsPath, ...parts].join('/'), scheme: base.scheme }),
+            },
+            workspace: {
+                workspaceFolders: [{ uri: { scheme: 'file', fsPath: 'C:\\work-history' } }],
+                textDocuments: [],
+                fs: { stat: async () => ({ type: 2, size: 0 }) },
+            },
+            window: {
+                createTerminal(options) {
+                    created = options;
+                    return {
+                        shellIntegration: {
+                            executeCommand(line) {
+                                sent.push(line);
+                                return { read: async function* read() { yield ''; } };
+                            },
+                        },
+                        dispose() {},
+                    };
+                },
+                onDidEndTerminalShellExecution() {
+                    return { dispose() {} };
+                },
+            },
+        };
+        const io = createWorkspaceIo(vscode, 'C:\\work-history');
+        io.suppressHistory = true;
+        await executeProcessing({
+            name: 'run_command', args: { command: 'echo hi', shell: 'cmd', cwd: null, timeout_seconds: 1, reason: 'test' },
+        }, io);
+        // The preamble teaches the shell, and the command goes with the space.
+        assert.ok(sent.length >= 2, 'the preamble and the command must go out');
+        assert.match(sent[0], /HISTCONTROL|PSReadLine/);
+        assert.ok(sent[1].startsWith(' '), 'the command must start with a space');
+        assert.match(sent[1], /echo hi/);
+        // The terminal is transient: it must not come back with the editor.
+        assert.strictEqual(created.isTransient, true);
+    });
+
+    test('the history may be kept, when the user wants it', () => {
+        assert.strictEqual(historyLine('echo hi', true), ' echo hi');
+        assert.strictEqual(historyLine('echo hi', false), 'echo hi');
+        // The preamble of the shell: bash and PowerShell know it apart.
+        assert.match(historyPreamble('bash'), /HISTCONTROL/);
+        assert.match(historyPreamble('pwsh'), /PSReadLine/);
     });
 
     test('copies a file and refuses a copy into itself', async () => {

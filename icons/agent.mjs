@@ -22,11 +22,16 @@ const dom = {
     attachments: document.getElementById('attachments'),
     modelAgent: document.getElementById('modelAgent'),
     modelCompletion: document.getElementById('modelCompletion'),
+    history: document.getElementById('history'),
+    historyPanel: document.getElementById('history-panel'),
+    historyList: document.getElementById('history-list'),
+    historyClose: document.getElementById('history-close'),
 };
 
 /** The state of the panel: the words, the cards of the tools and the mode. */
 const state = {
     mode: 'auto',
+    theme: 'native',
     running: false,
     /** The cards of the tools, by the id of the call. */
     tools: new Map(),
@@ -36,6 +41,8 @@ const state = {
     attachments: [],
     /** The models of the house: the agent and the completion. */
     models: { agent: [], completion: [] },
+    /** The dialogs of the past. */
+    dialogs: [],
 };
 
 const TOOL_GLYPH = {
@@ -350,7 +357,8 @@ const setRunning = (running) => {
  * The list of the models of the house.
  *
  * The list comes from the server: it knows the models, the groups and the families. The
- * picker shows them, and the choice of the user goes into the next run.
+ * picker shows them, and the choice of the user goes into the next run — and into the
+ * **quick settings**, so the next time the panel opens the choice is the same.
  */
 const fillModels = (select, list, selected) => {
     if (!select) {
@@ -389,12 +397,30 @@ const fillModels = (select, list, selected) => {
             add(option);
         }
     }
-    // The model of the setting wins: it is the default of the choice.
+    // The model of the quick settings wins: it is the choice of the last time.
     const wanted = selected && options.some((option) => option.id === selected) ? selected : '';
     if (wanted) {
         select.value = wanted;
     }
     select.disabled = options.length === 0;
+};
+
+/**
+ * The quick settings are kept by the host.
+ *
+ * The panel tells the host the choice of the user, and the host keeps it — so the panel
+ * opens the next time with the same model, the same mode and the same scheme.
+ */
+const saveQuick = () => {
+    vscode.postMessage({
+        type: 'quick',
+        value: {
+            model: dom.modelAgent?.value || '',
+            completionModel: dom.modelCompletion?.value || '',
+            mode: state.mode,
+            theme: state.theme,
+        },
+    });
 };
 
 /** The attachments of the question: the chips of them. */
@@ -409,6 +435,20 @@ const renderAttachments = () => {
         chip.className = 'agent-attachment';
         chip.dataset.kind = attachment.kind || 'file';
         chip.title = `${attachment.name} — ${attachment.mime}`;
+
+        // The **preview** of a picture: the image itself, cut to a square.
+        // A picture of the clipboard has no name, so the picture is the name too.
+        if (attachment.kind === 'image' && attachment.data) {
+            const preview = document.createElement('span');
+            preview.className = 'agent-attachment-preview';
+            const image = document.createElement('img');
+            image.className = 'agent-attachment-image';
+            image.src = `data:${attachment.mime};base64,${attachment.data}`;
+            image.alt = attachment.name || 'картинка';
+            image.loading = 'lazy';
+            preview.appendChild(image);
+            chip.appendChild(preview);
+        }
 
         const name = document.createElement('span');
         name.className = 'agent-attachment-name';
@@ -456,7 +496,13 @@ dom.composer.addEventListener('click', (event) => {
         button.setAttribute('aria-pressed', button === mode ? 'true' : 'false');
     }
     state.mode = mode.dataset.mode || 'auto';
+    // The mode is a quick setting: the host keeps it.
+    saveQuick();
 });
+
+// The choice of the model is a quick setting too.
+dom.modelAgent?.addEventListener('change', saveQuick);
+dom.modelCompletion?.addEventListener('change', saveQuick);
 
 dom.composer.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -466,12 +512,19 @@ dom.composer.addEventListener('submit', (event) => {
     }
     const button = dom.composer.querySelector(`.agent-mode[data-mode="${state.mode}"]`);
     const command = button?.dataset.command || 'run';
+    // The budget of the turns: the work of the project needs many of them, and the
+    // budget is the one of the mode.
+    const budget = Number(button?.dataset.maxTurns) || 0;
     vscode.postMessage({
         type: 'start',
         command,
         prompt: text,
+        // The mode of the work: the panel knows it, and the protocol has its own modes.
+        mode: state.mode,
         // The model of the run: the choice of the user, or the model of the house.
         model: dom.modelAgent?.value || '',
+        // The budget of the turns of the run.
+        maxTurns: budget > 0 ? budget : undefined,
         // The attachments of the question: the pictures and the files.
         attachments: state.attachments.map((item) => ({
             name: item.name,
@@ -480,6 +533,9 @@ dom.composer.addEventListener('submit', (event) => {
             data: item.data,
         })),
     });
+    // The question of the user goes to the host too: the host keeps the dialog, and the
+    // panel of another window may show it.
+    vscode.postMessage({ type: 'user', text });
     message('user', text);
     dom.prompt.value = '';
     dom.prompt.style.height = 'auto';
@@ -602,6 +658,17 @@ window.addEventListener('message', (event) => {
         };
         fillModels(dom.modelAgent, state.models.agent, message_.selected?.agent);
         fillModels(dom.modelCompletion, state.models.completion, message_.selected?.completion);
+        // The mode of the work: the choice of the user of the last time.
+        const wanted = typeof message_.mode === 'string' && message_.mode ? message_.mode : '';
+        if (wanted) {
+            const button = dom.composer.querySelector(`.agent-mode[data-mode="${wanted}"]`);
+            if (button) {
+                state.mode = wanted;
+                for (const item of dom.composer.querySelectorAll('.agent-mode')) {
+                    item.setAttribute('aria-pressed', item === button ? 'true' : 'false');
+                }
+            }
+        }
         return;
     }
     if (message_.type === 'attached') {
@@ -636,6 +703,16 @@ window.addEventListener('message', (event) => {
         // The button of the stop is always there: the server is stopped whatever
         // started it. The message only tells the panel that the state changed.
         dom.stop.title = message_.visible ? 'Остановить сервер агента' : 'Сервер агента не запущен';
+        return;
+    }
+    if (message_.type === 'dialogs') {
+        // The dialogs of the past: the panel shows the list of them.
+        renderHistory(message_.dialogs);
+        return;
+    }
+    if (message_.type === 'dialog') {
+        // One dialog of the past comes back into the conversation.
+        showDialog(message_.dialog);
         return;
     }
     if (message_.type === 'text') {
@@ -720,6 +797,121 @@ window.addEventListener('message', (event) => {
         });
     }
 });
+
+/**
+ * The history of the dialogs.
+ *
+ * The host keeps the dialogs of the past, and the panel shows them: a click brings the
+ * dialog back into the conversation.
+ */
+const renderHistory = (list) => {
+    state.dialogs = Array.isArray(list) ? list : [];
+    if (!dom.historyList) {
+        return;
+    }
+    dom.historyList.textContent = '';
+    if (!state.dialogs.length) {
+        const note = document.createElement('div');
+        note.className = 'agent-history-empty';
+        note.textContent = 'Диалогов пока нет.';
+        dom.historyList.appendChild(note);
+        return;
+    }
+    for (const dialog of state.dialogs) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'agent-history-item';
+        row.title = dialog.title || '';
+
+        const title = document.createElement('span');
+        title.className = 'agent-history-item-title';
+        title.textContent = dialog.title || '(без названия)';
+
+        const at = document.createElement('span');
+        at.className = 'agent-history-item-at';
+        at.textContent = dialog.at ? new Date(dialog.at).toLocaleString() : '';
+
+        row.append(title, at);
+        row.addEventListener('click', () => {
+            vscode.postMessage({ type: 'dialog', id: dialog.id });
+        });
+        dom.historyList.appendChild(row);
+    }
+};
+
+/** The dialog of the past comes back into the conversation. */
+const showDialog = (dialog) => {
+    if (!dialog) {
+        return;
+    }
+    dom.log.textContent = '';
+    state.tools.clear();
+    state.answer = null;
+    for (const part of dialog.parts ?? []) {
+        if (part.kind === 'user') {
+            message('user', part.text);
+            continue;
+        }
+        if (part.kind === 'agent') {
+            const row = message('agent', '');
+            row.innerHTML = renderMarkdown(part.text);
+            continue;
+        }
+        if (part.kind === 'line') {
+            line(part.level, part.text);
+            continue;
+        }
+        if (part.kind === 'tool') {
+            const card = toolCard({
+                callId: `past-${part.name}`,
+                name: part.name,
+                label: part.label,
+                kind: kindOf(part.name),
+            });
+            card.dataset.status = part.ok ? 'done' : 'failed';
+            const summary = card.querySelector('.agent-tool-summary');
+            if (summary) {
+                summary.textContent = part.summary || '';
+            }
+        }
+    }
+    scrollDown();
+};
+
+dom.history?.addEventListener('click', () => {
+    const open = dom.historyPanel?.hidden !== false;
+    if (dom.historyPanel) {
+        dom.historyPanel.hidden = !open;
+    }
+    dom.history?.setAttribute('aria-expanded', String(open));
+    if (open) {
+        vscode.postMessage({ type: 'dialogs' });
+    }
+});
+
+dom.historyClose?.addEventListener('click', () => {
+    if (dom.historyPanel) {
+        dom.historyPanel.hidden = true;
+    }
+    dom.history?.setAttribute('aria-expanded', 'false');
+});
+
+/** The kind of a tool of the editor: the icon and the colour of the card. */
+const kindOf = (name) => {
+    const table = {
+        list_files: 'read',
+        read_file: 'read',
+        search_files: 'read',
+        write_file: 'write',
+        replace_in_file: 'write',
+        replace_text: 'write',
+        delete_file: 'write',
+        copy_path: 'write',
+        run_command: 'exec',
+        run_script: 'exec',
+    };
+    return table[String(name ?? '')] ?? 'other';
+};
 
 showEmpty();
 setState('idle', 'не запущен');

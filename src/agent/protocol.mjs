@@ -414,10 +414,10 @@ export function toolResultFrame(requestId, result) {
  * — it has the commands `ask`, `run`, `chat` and `image`, and the transport of the panel
  * turns a mode of the interface into one of them.
  *
- * @param {{ command: string, prompt: string, cwd: string, approve: string, model?: string, attachments?: object[] }} input
+ * @param {{ command: string, prompt: string, cwd: string, approve: string, model?: string, maxTurns?: number, attachments?: object[] }} input
  * @returns {object}
  */
-export function startFrame({ command, prompt, cwd, approve, model, attachments }) {
+export function startFrame({ command, prompt, cwd, approve, model, maxTurns, attachments }) {
     const frame = {
         type: 'start',
         command,
@@ -430,6 +430,11 @@ export function startFrame({ command, prompt, cwd, approve, model, attachments }
     // model when the frame says nothing.
     if (typeof model === 'string' && model.trim()) {
         frame.model = model.trim();
+    }
+    // The budget of the turns: the work of the project needs many of them, and the
+    // server has one budget for every run.
+    if (Number.isSafeInteger(maxTurns) && maxTurns > 0) {
+        frame.maxTurns = maxTurns;
     }
     // The attachments of the question: the pictures go to `images`, the rest to `files`.
     // The type of every one of them is decided by the bytes, on the side of the server.
@@ -452,10 +457,10 @@ export function startFrame({ command, prompt, cwd, approve, model, attachments }
  * starts again). A submission that arrives before the server is ready waits: the phase
  * `starting` is the answer of the client.
  *
- * @param {{ command: string, prompt: string, cwd: string, approve: string, phase: any, model?: string, attachments?: object[] }} input
+ * @param {{ command: string, prompt: string, cwd: string, approve: string, phase: any, model?: string, maxTurns?: number, attachments?: object[] }} input
  * @returns {{ frames: object[] }|{ error: string }}
  */
-export function submissionFrame({ command, prompt, cwd, approve, phase, model, attachments }) {
+export function submissionFrame({ command, prompt, cwd, approve, phase, model, maxTurns, attachments }) {
     if (typeof prompt !== 'string' || prompt.trim() === '') {
         return { error: 'empty' };
     }
@@ -469,7 +474,7 @@ export function submissionFrame({ command, prompt, cwd, approve, phase, model, a
     if (typeof cwd !== 'string' || cwd.trim() === '') {
         return { error: 'no-workspace' };
     }
-    const start = startFrame({ command, prompt, cwd, approve, model, attachments });
+    const start = startFrame({ command, prompt, cwd, approve, model, maxTurns, attachments });
     if (running && phase.runId) {
         return { frames: [{ type: 'cancel', runId: phase.runId }, start] };
     }

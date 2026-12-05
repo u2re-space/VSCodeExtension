@@ -156,11 +156,26 @@ const MODELS = {
 const ATTACHED = {
     type: 'attached',
     attachments: [
-        { name: 'screenshot.png', mime: 'image/png', kind: 'image', data: '' },
+        {
+            name: 'screenshot.png',
+            mime: 'image/png',
+            kind: 'image',
+            data: 'iVBORw0KGgoAAAANSUhEUgAAAHgAAABQCAYAAADSm7GJAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAH6SURBVHhe7dHBbQMxDETRlJOaUonLSTnpKoEOCxvfNuxAJEXNzuFd9rLi/I/Pr+9f0/XBD6bFgcU5sDgHFufA4hxYnAOLc2BxDizOgcU5sDgHFufA4hxYnAOLkwl8+bmE4z92tGVghqjEt3S3TWAO3QHf2FHrwBy0M769i5aBOd5OeMtqrQJzrJ3xtlVaBOY4SnhrtaWBOYYy3l5lWWAOcAbcoMKSwDz8TLhFttLAPPbMuE2WssA80GoiO/BC3ChDSWAeZlfcKlp6YB5k97hZpNTAPMSe43ZRHLgJbhclLTAPsNe4YQQHboQbRkgJzIfb+7jlLAduhlvOcuBmuOUsB26GW85y4Ga45azwwHyw/Q/3nBUeeOCj7X3ccpYDN8MtZzlwM9xylgM3wy1nOXAz3HJWSuCBD7fXuGEEB26EG0ZICzzwAHuO20Vx4Ca4XZTUwAMPsXvcLFJ64IEH2RW3ilYSeOBhlh93cOCFuFGGssADDzwzbpOlNPCBx54Jt8i2JPDAw8+AG1RYFnjgAMp4e5WlgQ8cQwlvrdYi8IHj7Iy3rdIq8IFj7YS3rNYy8IHjdca3d9E68C0O2gHf2NE2gW9x6Ep8S3dbBn6EISLwHzuSCWyPObA4BxbnwOIcWJwDi3NgcQ4szoHFObA4BxbnwOIcWJwDi3NgcX/DE/n79vio2wAAAABJRU5ErkJggg==',
+        },
         { name: 'notes.md', mime: 'text/plain', kind: 'text', data: '' },
         { name: 'archive.bin', mime: 'application/octet-stream', kind: 'file', data: '' },
     ],
     refused: [],
+};
+
+/** The dialogs of the past: the history of the panel. */
+const DIALOGS = {
+    type: 'dialogs',
+    dialogs: [
+        { id: 'd1', title: 'Почини тесты в пакете u2ai-server', at: '2026-12-05T09:14:00.000Z', parts: [] },
+        { id: 'd2', title: 'Добавь выбор модели в панель', at: '2026-12-04T18:22:00.000Z', parts: [] },
+        { id: 'd3', title: 'Разберись со скроллом панели', at: '2026-12-04T15:03:00.000Z', parts: [] },
+    ],
 };
 
 /**
@@ -209,7 +224,10 @@ window.__drive = (message) => {
     if (message.type !== 'ready') { return; }
     // The list of the models comes first: the panel shows it before the run.
     window.postMessage(${JSON.stringify(MODELS)}, '*');
+    window.postMessage(${JSON.stringify(DIALOGS)}, '*');
     window.postMessage(${JSON.stringify(ATTACHED)}, '*');
+    // The history is open, so the preview of it is on the picture.
+    setTimeout(() => document.getElementById('history')?.click(), 20);
     const run = ${JSON.stringify(RUN)};
     let index = 0;
     const tick = () => {

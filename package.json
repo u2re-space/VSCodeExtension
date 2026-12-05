@@ -572,6 +572,17 @@
                     "default": "ask",
                     "description": "Approval level sent with each agent start frame."
                 },
+                "vext.agent.terminal.history": {
+                    "type": "string",
+                    "scope": "machine",
+                    "enum": ["suppress", "persist"],
+                    "enumDescriptions": [
+                        "The commands of the agent stay out of the history of the system. The terminal of the agent is transient, the shell is taught to keep the lines that start with a space out of the history, and every command of the agent goes into the terminal with that space in front of it.",
+                        "The commands of the agent are written into the history of the system as any other command."
+                    ],
+                    "default": "suppress",
+                    "description": "Whether the commands of the agent are written into the history of the terminal of the system."
+                },
                 "vext.agent.model": {
                     "type": "string",
                     "default": "",
@@ -862,6 +873,7 @@
         "pretest": "npm run compile-tests && npm run compile && npm run lint",
         "check-types": "tsc --noEmit",
         "check-webview": "node scripts/check-webview.mjs",
+        "check:max-turns": "node scripts/check-max-turns.mjs",
         "lint": "eslint src --fix",
         "test": "vscode-test"
     },

@@ -18,7 +18,9 @@ Do not start with repo-wide Grep. Open one row, then search inside that file.
 | Models of the house | `src/agent/models.mjs` |
 | Attachments of a question | `src/agent/attachments.mjs`, `src/agent/inputs.mjs` |
 | Markdown of the answer | `src/agent/markdown.mjs` |
+| Memory of the panel | `src/agent/store.mjs` |
 | Agent panel HTML / client | `src/agent/html.mjs`, `icons/agent.mjs` |
+| Modes of the work / budget of the turns | `src/agent/html.mjs` (`MODES`), `src/agent/protocol.mjs` (`startFrame`) |
 | Panel styles / themes | `icons/webview.css` |
 | Panel preview harness | `scripts/preview-agent.mjs` |
 | Symlink / relink | `src/explorer/symlink.ts` |

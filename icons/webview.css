@@ -1334,6 +1334,116 @@ body.is-dropping .agent-composer::before {
     position: relative;
 }
 
+/* --- the history of the dialogs -------------------------------------------- */
+
+/*
+ * The history is a panel above the conversation: the list of the dialogs of the past.
+ * It is a part of the page and not a modal — the conversation stays visible under it,
+ * and the user sees which dialog he is looking at.
+ */
+.agent-history {
+    flex: 0 0 auto;
+    max-block-size: 45%;
+    overflow-y: auto;
+    border-block-end: 1px solid var(--border);
+    background: var(--background);
+    display: flex;
+    flex-direction: column;
+}
+
+.agent-history[hidden] {
+    display: none;
+}
+
+.agent-history-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.4rem 0.75rem;
+    border-block-end: 1px solid var(--border);
+    position: sticky;
+    inset-block-start: 0;
+    background: var(--background);
+}
+
+.agent-history-title {
+    flex: 1 1 auto;
+    font-weight: 600;
+    font-size: 0.85em;
+    min-inline-size: 0;
+}
+
+.agent-history-head button {
+    inline-size: 1.4rem;
+    block-size: 1.4rem;
+    min-inline-size: 1.5rem;
+    min-block-size: 1.5rem;
+    aspect-ratio: 1 / 1;
+    border: none;
+    border-radius: 0.3rem;
+    background: transparent;
+    color: var(--foreground);
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.agent-history-head button:hover {
+    background: var(--button-hover);
+}
+
+.agent-history-list {
+    display: flex;
+    flex-direction: column;
+    padding: 0.25rem 0.35rem 0.4rem;
+    gap: 0.1rem;
+}
+
+.agent-history-empty {
+    opacity: 0.6;
+    font-size: 0.82em;
+    padding: 0.4rem 0.4rem 0.6rem;
+}
+
+.agent-history-item {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    inline-size: 100%;
+    block-size: auto;
+    aspect-ratio: auto;
+    min-block-size: 1.5rem;
+    border: none;
+    border-radius: 0.35rem;
+    background: transparent;
+    color: var(--foreground);
+    font: inherit;
+    font-size: 0.85em;
+    text-align: start;
+    padding: 0.3rem 0.45rem;
+    cursor: pointer;
+}
+
+.agent-history-item:hover {
+    background: var(--row-hover, var(--button-hover));
+}
+
+.agent-history-item-title {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.agent-history-item-at {
+    flex: 0 0 auto;
+    opacity: 0.55;
+    font-size: 0.9em;
+    white-space: nowrap;
+}
+
 /* --- the attachments of the question ---------------------------------------- */
 
 .agent-attachments {
@@ -1357,6 +1467,32 @@ body.is-dropping .agent-composer::before {
 
 .agent-attachment[data-kind="image"] { border-color: color-mix(in srgb, var(--accent, #4daafc) 45%, var(--border)); }
 .agent-attachment[data-kind="text"] { border-color: color-mix(in srgb, var(--success, #73c991) 40%, var(--border)); }
+
+/*
+ * The preview of a picture.
+ *
+ * The picture is cut to a square: `object-fit: cover` fills the square and cuts the
+ * rest, and `object-position: center` keeps the middle of the picture — the middle is
+ * what the user recognises the picture by. The size of the plate is fixed, so the row of
+ * the attachments does not jump when a picture of another size comes.
+ */
+.agent-attachment-preview {
+    inline-size: 2.25rem;
+    block-size: 2.25rem;
+    flex: 0 0 auto;
+    border-radius: 0.25rem;
+    overflow: hidden;
+    background: var(--highlight);
+    display: block;
+}
+
+.agent-attachment-image {
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: cover;
+    object-position: center;
+    display: block;
+}
 
 .agent-attachment-name {
     overflow: hidden;

@@ -23,6 +23,8 @@ const SPRITE = `<span class="ph-sprite" aria-hidden="true"><svg class="ph-sprite
   <symbol id="ph-folder-open" viewBox="0 0 256 256"><path d="M24 96h77l16-24h115M24 96v112a16 16 0 0 0 16 16h176a16 16 0 0 0 16-16V96Z" fill="none" stroke="currentColor" stroke-width="16"></path></symbol>
   <symbol id="ph-arrows-clockwise" viewBox="0 0 256 256"><path d="M200 48h48v56M56 208H8v-56M200 80a88 88 0 1 0 8 96" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"></path></symbol>
   <symbol id="ph-warning-circle" viewBox="0 0 256 256"><circle cx="128" cy="128" r="96" fill="none" stroke="currentColor" stroke-width="16"></circle><path d="M128 76v60m0 40h.01" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round"></path></symbol>
+  <symbol id="ph-clock-counter-clockwise" viewBox="0 0 256 256"><path d="M88 32v56H32" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"></path><path d="M96 56a88 88 0 1 1-80 80" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"></path><path d="M128 88v48l32 24" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"></path></symbol>
+  <symbol id="ph-dots-three" viewBox="0 0 256 256"><circle cx="60" cy="128" r="16" fill="currentColor"></circle><circle cx="128" cy="128" r="16" fill="currentColor"></circle><circle cx="196" cy="128" r="16" fill="currentColor"></circle></symbol>
 </defs></svg></span>`;
 
 /**
@@ -49,12 +51,21 @@ const toolGlyph = (name) => TOOL_GLYPH[String(name ?? '')] ?? 'sparkle';
  * The bus of the server has no modes — it has the commands `ask`, `run`, `chat` and
  * `image`. So the modes of the interface are the commands of the bus, and the panel shows
  * them as the picker of the agent does.
+ *
+ * Every mode has its own **budget of the turns**: a turn is one question of the model to
+ * the API. The work of the project needs many of them — the model reads a file, writes
+ * another, runs the tests and reads the log of them — so the budget of the work is much
+ * bigger than the budget of a question.
+ *
+ * The budget is the one of the modes of the Agent Client Protocol of the server
+ * (`SERVER_MODES` of `acp/profile-server.js`), so the two transports agree.
  */
 const MODES = [
-    { id: 'ask', title: 'Спросить', glyph: 'chat-circle', command: 'ask' },
-    { id: 'plan', title: 'План', glyph: 'list-bullets', command: 'ask' },
-    { id: 'code', title: 'Код', glyph: 'pencil-simple', command: 'run' },
-    { id: 'auto', title: 'Авто', glyph: 'sparkle', command: 'run' },
+    { id: 'ask', title: 'Спросить', glyph: 'chat-circle', command: 'ask', maxTurns: 8 },
+    { id: 'plan', title: 'План', glyph: 'list-bullets', command: 'ask', maxTurns: 12 },
+    { id: 'code', title: 'Код', glyph: 'pencil-simple', command: 'run', maxTurns: 40 },
+    { id: 'auto', title: 'Авто', glyph: 'sparkle', command: 'run', maxTurns: 40 },
+    { id: 'chat', title: 'Болтовня', glyph: 'dots-three', command: 'chat', maxTurns: 4 },
 ];
 
 export function agentHtml({ cssHref, scriptHref, nonce, cspSource, theme = 'native' }) {
@@ -68,6 +79,7 @@ export function agentHtml({ cssHref, scriptHref, nonce, cspSource, theme = 'nati
     ].join('; ');
     const modes = MODES.map((mode, index) => (
         `<button type="button" class="agent-mode" data-mode="${mode.id}" data-command="${mode.command}"`
+        + ` data-max-turns="${mode.maxTurns}"`
         + ` aria-pressed="${index === 3 ? 'true' : 'false'}" title="${mode.title}">`
         + `${icon(mode.glyph, mode.title)}<span>${mode.title}</span></button>`
     )).join('');
@@ -92,11 +104,19 @@ export function agentHtml({ cssHref, scriptHref, nonce, cspSource, theme = 'nati
         <span class="agent-state" id="status" data-state="idle" title="агент не запущен">не запущен</span>
       </div>
       <div class="agent-actions">
+        <button id="history" type="button" title="История диалогов" aria-label="История диалогов" aria-expanded="false">${icon('clock-counter-clockwise')}</button>
         <button id="reconnect" type="button" title="Переподключить" aria-label="Переподключить">${icon('arrow-clockwise')}</button>
         <button id="stop" type="button" title="Остановить сервер агента" aria-label="Остановить сервер агента">${icon('stop-circle')}</button>
         <button id="cancel" type="button" title="Отменить текущий запуск" aria-label="Отменить текущий запуск">${icon('x')}</button>
       </div>
     </header>
+    <div id="history-panel" class="agent-history" hidden aria-label="История диалогов">
+      <div class="agent-history-head">
+        <span class="agent-history-title">История диалогов</span>
+        <button id="history-close" type="button" title="Закрыть историю" aria-label="Закрыть историю">${icon('x')}</button>
+      </div>
+      <div id="history-list" class="agent-history-list"></div>
+    </div>
     <div id="log" class="agent-log" role="log" aria-live="polite" aria-label="Диалог с агентом"></div>
     <div id="alerts" class="agent-alerts" role="alert" aria-live="assertive" aria-atomic="true"></div>
     <form id="composer" class="agent-composer">

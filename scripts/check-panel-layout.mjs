@@ -150,6 +150,27 @@ for (let index = 0; index < 8; index += 1) {
     card.append(head, args);
     log.appendChild(card);
 }
+// The attachment of a picture: the preview of it is a square.
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAYAAABkmWSsAAAAT0lEQVR42u3OMQEAAAgDoJnc6BpjDyRgcqcCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4G0YZgAH2mQZjgAAAABJRU5ErkJggg==';
+// The history of the dialogs: the host sends them.
+window.postMessage({
+    type: 'dialogs',
+    dialogs: [{ id: 'd1', title: 'Диалог', at: '2026-12-05T09:14:00.000Z', parts: [] }],
+}, '*');
+const attachments = document.getElementById('attachments');
+const chip = document.createElement('span');
+chip.className = 'agent-attachment';
+chip.dataset.kind = 'image';
+const preview = document.createElement('span');
+preview.className = 'agent-attachment-preview';
+const picture = document.createElement('img');
+picture.className = 'agent-attachment-image';
+picture.src = 'data:image/png;base64,' + PNG;
+picture.alt = 'картинка';
+preview.appendChild(picture);
+chip.appendChild(preview);
+attachments.appendChild(chip);
+attachments.hidden = false;
 window.__ready = true;
 </script>
 </body>
@@ -273,12 +294,19 @@ try {
         const frameErrors = Array.from(win.__errors ?? []);
         const body = doc.body;
         const composer = doc.getElementById('composer');
-        const header = doc.querySelector('.agent-header');
         const style = win.getComputedStyle(log);
         const bodyStyle = win.getComputedStyle(body);
+        // The history: the button opens it, and the list of the dialogs is in it.
+        doc.getElementById('history')?.click();
+        await wait(300);
+        const history = doc.getElementById('history-panel');
+        const items = Array.from(doc.querySelectorAll('.agent-history-item')).map((node) => node.textContent);
+        // The preview of a picture: the plate is a square and the picture fills it.
+        const image = doc.querySelector('.agent-attachment-image');
+        const plate = doc.querySelector('.agent-attachment-preview');
+        const imageStyle = image ? win.getComputedStyle(image) : null;
         return JSON.stringify({
             logOverflowY: style.overflowY,
-            logOverflowX: style.overflowX,
             logClientHeight: log.clientHeight,
             logScrollHeight: log.scrollHeight,
             logCanScroll: log.scrollHeight > log.clientHeight,
@@ -286,30 +314,24 @@ try {
             // when the content does not fit, and the card of a tool becomes a line.
             cardHeights: Array.from(doc.querySelectorAll('.agent-tool')).map((card) => Math.round(card.getBoundingClientRect().height)),
             cardCount: doc.querySelectorAll('.agent-tool').length,
-            msgCount: doc.querySelectorAll('.agent-msg').length,
-            logChildCount: doc.getElementById('log').childElementCount,
-            logHtmlHead: doc.getElementById('log').innerHTML.slice(0, 160),
-            scripts,
-            frameErrors,
             bodyHeight: body.getBoundingClientRect().height,
-            bodyScrollHeight: body.scrollHeight,
             bodyOverflowY: bodyStyle.overflowY,
-            bodyOverflowX: bodyStyle.overflowX,
-            bodyMinHeight: bodyStyle.minHeight,
-            bodyBlockSize: bodyStyle.blockSize,
-            htmlHeight: win.getComputedStyle(doc.documentElement).height,
-            htmlMinHeight: win.getComputedStyle(doc.documentElement).minHeight,
-            shellHeight: doc.querySelector('.agent-shell').getBoundingClientRect().height,
-            shellFlex: win.getComputedStyle(doc.querySelector('.agent-shell')).flex,
-            logFlex: style.flex,
             composerBottom: composer.getBoundingClientRect().bottom,
-            headerBottom: header.getBoundingClientRect().bottom,
             windowHeight: win.innerHeight,
             // The page itself must not scroll: the conversation scrolls, the page does not.
             pageScrolls: doc.documentElement.scrollHeight > win.innerHeight + 2,
             pageScrollHeight: doc.documentElement.scrollHeight,
             stopHidden: doc.getElementById('stop').hidden,
             stopExists: Boolean(doc.getElementById('stop')),
+            // The history of the dialogs.
+            historyOpen: history ? !history.hidden : false,
+            historyItems: items.length,
+            // The preview of the picture.
+            previewExists: Boolean(image),
+            previewFit: imageStyle ? imageStyle.objectFit : '',
+            previewPosition: imageStyle ? imageStyle.objectPosition : '',
+            previewWidth: plate ? Math.round(plate.getBoundingClientRect().width) : 0,
+            previewHeight: plate ? Math.round(plate.getBoundingClientRect().height) : 0,
         });
     })()`;
 
@@ -328,18 +350,15 @@ try {
     }
 
     console.log('the log can scroll   :', results.logCanScroll, `(${results.logClientHeight} < ${results.logScrollHeight})`);
-    console.log('the overflow of the log:', results.logOverflowY, '/', results.logOverflowX);
-    console.log('the height of the body :', results.bodyHeight, 'of', results.windowHeight, `(block-size: ${results.bodyBlockSize})`);
-    console.log('the height of the html :', results.htmlHeight, `(min: ${results.htmlMinHeight})`);
-    console.log('the height of the shell:', results.shellHeight, `(flex: ${results.shellFlex})`);
+    console.log('the overflow of the log:', results.logOverflowY);
+    console.log('the height of the body :', results.bodyHeight, 'of', results.windowHeight);
     console.log('the composer ends at   :', results.composerBottom, 'of', results.windowHeight);
     console.log('the page scrolls      :', results.pageScrolls, `(${results.pageScrollHeight} of ${results.windowHeight})`);
     console.log('the cards of the tools:', results.cardCount, 'the heights:', JSON.stringify(results.cardHeights));
-    console.log('the children of the log:', results.logChildCount, '(the messages:', results.msgCount, ')');
-    console.log('    the html of the log:', JSON.stringify(results.logHtmlHead));
-    console.log('    the scripts of the frame:', JSON.stringify(results.scripts));
-    console.log('    the errors of the frame:', JSON.stringify(results.frameErrors));
     console.log('the button of the stop :', results.stopExists ? 'there' : 'MISSING', `(hidden: ${results.stopHidden})`);
+    console.log('the history            :', results.historyOpen ? 'open' : 'closed', 'with', results.historyItems, 'dialogs');
+    console.log('the preview of the picture:', results.previewExists ? 'there' : 'MISSING',
+        `(fit: ${results.previewFit}, position: ${results.previewPosition}, ${results.previewWidth}×${results.previewHeight})`);
 
     // Every card of a tool must be taller than a line: a card that is squeezed into a
     // line is a card that lost its content.
@@ -351,7 +370,17 @@ try {
         && results.stopExists
         // The page itself must not scroll: the conversation scrolls, the page does not.
         && results.pageScrolls === false
-        && squeezed.length === 0;
+        && squeezed.length === 0
+        // The history opens and shows the dialogs.
+        && results.historyOpen === true
+        && results.historyItems >= 1
+        // The preview of the picture: a square, filled and centred.
+        && results.previewExists === true
+        && results.previewFit === 'cover'
+        // `center` is computed as `50% 50%`.
+        && (results.previewPosition === 'center' || results.previewPosition === '50% 50%')
+        && results.previewWidth === results.previewHeight
+        && results.previewWidth > 0;
     if (!ok) {
         // The page is kept: a layout that is broken must be lookable.
         await fs.mkdir(path.join(root, 'artifacts'), { recursive: true });

@@ -83,6 +83,28 @@ A server of the version `0.2` does not know the frame `tools.register`: the exte
 takes the refusal of the server and goes on working — the tools of the editor are simply
 not published to that server.
 
+### The modes of the work and the budget of the turns
+
+The modes of the picker are the modes of the server — the same names the Agent Client
+Protocol of the server uses (`SERVER_MODES` of `acp/profile-server.js`):
+
+| Mode | The command of the bus | The budget of the turns |
+|---|---|---|
+| `ask` (Спросить) | `ask` | 8 |
+| `plan` (План) | `ask` | 12 |
+| `code` (Код) | `run` | 40 |
+| `auto` (Авто) | `run` | 40 |
+| `chat` (Болтовня) | `chat` | 4 |
+
+A turn is one question of the model to the API. The work of the project needs many of
+them — the model reads a file, writes another, runs the tests and reads the log of them
+— so the budget of the work is much bigger than the budget of a question. The house has
+one flat budget for every run (`limits.maxTurns`, 24 by default), so the panel names the
+budget of the mode in the frame of the run (`maxTurns`) and the server takes it.
+
+The budget is a **budget of the turns**, not a budget of the time: a long command still
+runs as long as it needs, and the run still stops when the model is done.
+
 ### The models and the attachments
 
 The panel shows two pickers — the model of the agent and the model of the completion —
@@ -131,6 +153,10 @@ Their type is decided by the **bytes**, not by the name of the file:
 The **SVG is a text**: it is XML, and a model cannot draw from an SVG given as an image —
 it has no raster there. The document itself is what the model needs.
 
+A picture has a **preview**: the plate of it is a fixed square, the picture fills it
+(`object-fit: cover`) and keeps its middle (`object-position: center`) — so the row of the
+attachments does not jump when a picture of another size comes.
+
 ### The terminal and the rights of the tools
 
 The editor holds the tool `run_command` for itself: the model asks for it, and the
@@ -140,6 +166,14 @@ output of them comes back to the model.
 The terminal is not hidden: a hidden terminal breaks the integration of the shell, and
 the `executeCommand` of it needs a shell that is really running.
 
+They stay **out of the history of the system**: the terminal of the agent is transient,
+the shell is taught to keep the lines that start with a space out of the history, and
+every command of the agent goes into the terminal with that space in front of it.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `vext.agent.terminal.history` | `suppress` | `suppress` keeps the commands of the agent out of the history of the system, `persist` writes them there as any other command. |
+
 The rights of the tools are asked by the editor: the server of the 0.3.0 asks the user
 only when the **server** runs the tool, and a client that holds a tool runs it itself.
 
@@ -148,6 +182,21 @@ only when the **server** runs the tool, and a client that holds a tool runs it i
 | `vext.agent.panel.approval` | `ask` | The rights of the tools the editor holds: `ask` asks about every writing tool and every command, `write` lets the commands go, `all` lets everything go. |
 
 The reading tools never ask: the files of the workspace are read freely.
+
+### The memory of the panel
+
+The panel of the agent is a conversation, and a conversation that is lost when the editor
+closes is a conversation that never happened. So the panel keeps two things in the state
+of the extension (`globalState` of the host — it survives the restart of the editor, and
+it works on a remote machine too):
+
+- the **dialogs** of the past — the questions of the user, the answers of the agent and
+  the cards of the tools between them. The button of the clock in the header opens the
+  list of them, and a click brings a dialog back into the conversation;
+- the **quick settings** — the model, the mode of the work and the scheme of the panel.
+  The choice of the user of the last time is the choice of this time.
+
+The dialogs are bounded: the panel keeps the last thirty of them.
 
 ---
 
@@ -299,6 +348,8 @@ node scripts/check-completion-model.mjs ws://127.0.0.1:8765 <token>
 node scripts/check-models.mjs ws://127.0.0.1:8765 <token>
 # the model and the attachment of a run
 node scripts/check-model-attachments.mjs ws://127.0.0.1:8765 <token>
+# the budget of the turns reaches the loop of the model
+node scripts/check-max-turns.mjs ws://127.0.0.1:8765 <token>
 # the command of the model goes through the terminal of the editor
 node scripts/check-terminal.mjs ws://127.0.0.1:8765 <token>
 # the drop and the paste of the panel, in a real browser

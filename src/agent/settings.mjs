@@ -79,6 +79,7 @@ export function readAgentSettings(get) {
     const policyValue = get('vext.agent.panel.approval');
     const transportValue = get('vext.agent.transport');
     const agentValue = get('vext.agent.model');
+    const historyValue = get('vext.agent.terminal.history');
     // The model of the agent: empty means the model of the house — the server picks it,
     // and the panel may name another one for a run.
     const model = typeof agentValue === 'string' && agentValue.trim() ? agentValue.trim() : '';
@@ -104,6 +105,8 @@ export function readAgentSettings(get) {
         approval: APPROVAL_POLICIES.has(policyValue) ? policyValue : 'ask',
         // The transport of the panel: the bus of the server or the Agent Client Protocol.
         transport: transportValue === 'acp' ? 'acp' : 'bus',
+        // The commands of the agent stay out of the history of the system.
+        terminalHistory: historyValue === 'persist' ? 'persist' : 'suppress',
     };
 }
 

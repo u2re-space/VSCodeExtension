@@ -441,6 +441,9 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
                 // a part of the run, and a run that is continued keeps them.
                 model: input.model,
                 attachments: input.attachments,
+                // The budget of the turns of the run: the work of the project needs
+                // many of them, and the server has one budget for every run.
+                maxTurns: input.maxTurns,
             };
             if (!hubReady) {
                 const preview = submissionFrame({ ...stored, phase });

@@ -611,11 +611,20 @@ export function createAcpClient({
         /**
          * Change the mode of the session.
          *
+         * The session of the conversation is opened here when it is not open yet: the
+         * mode belongs to a session, and a session that does not exist has no modes.
+         *
          * @param {string} modeId
          * @returns {Promise<void>}
          */
         async setMode(modeId) {
-            if (!child || !sessionId) {
+            if (!child) {
+                return;
+            }
+            if (!sessionId) {
+                await openSession();
+            }
+            if (!sessionId) {
                 return;
             }
             mode = String(modeId ?? mode);

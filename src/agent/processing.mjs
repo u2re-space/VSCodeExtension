@@ -22,6 +22,8 @@ const SHELLS = ['powershell', 'pwsh', 'cmd', 'bash', 'sh', 'zsh'];
 const encoder = new TextEncoder();
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 const terminals = new Map();
+/** The terminals that got the preamble of the history already. */
+const preambles = new Set();
 
 function abortError() {
     const error = new Error('Отменено.');
@@ -511,7 +513,68 @@ async function collectOutput(stream) {
     return { stdout, truncated };
 }
 
-async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal }) {
+/**
+ * The family of the shell of the terminal.
+ *
+ * The way of the suppression of the history depends on the shell: bash and zsh keep the
+ * line that starts with a space out of the history when `HISTCONTROL` says so, and
+ * PowerShell keeps it out when PSReadLine is told to.
+ *
+ * @param {object} vscode
+ * @returns {'bash'|'pwsh'}
+ */
+export function detectShellFamily(vscode) {
+    if (vscode?.env?.remoteName) {
+        return 'bash';
+    }
+    if (process.platform !== 'win32') {
+        return 'bash';
+    }
+    const def = String(
+        vscode?.workspace?.getConfiguration?.('terminal.integrated')?.get?.('defaultProfile.windows', 'PowerShell')
+        || 'PowerShell',
+    );
+    const name = def.toLowerCase();
+    if (name.includes('bash') || name.includes('wsl') || name.includes('zsh') || name.includes('fish')) {
+        return 'bash';
+    }
+    return 'pwsh';
+}
+
+/**
+ * The preamble that teaches the shell to keep the commands of the agent out of the
+ * history.
+ *
+ * Bash and zsh honour `HISTCONTROL=ignorespace` and `HIST_IGNORE_SPACE`; PowerShell uses
+ * a PSReadLine `AddToHistoryHandler` that refuses the lines that start with a space.
+ *
+ * @param {'bash'|'pwsh'} family
+ * @returns {string}
+ */
+export function historyPreamble(family) {
+    if (family === 'pwsh') {
+        return ` Set-PSReadLineOption -AddToHistoryHandler { param($line) -not ($line -match '^\\s') } # vext`;
+    }
+    return ` export HISTCONTROL=ignorespace:erasedups 2>/dev/null; setopt HIST_IGNORE_SPACE 2>/dev/null # vext`;
+}
+
+/**
+ * The line of the command, with the mark of the history.
+ *
+ * A line that starts with a space is the one the shells keep out of the history — when
+ * the preamble above has taught them to. So the command of the agent goes into the
+ * terminal with that space in front of it, and the user never sees it in the history.
+ *
+ * @param {string} command
+ * @param {boolean} suppress
+ * @returns {string}
+ */
+export function historyLine(command, suppress) {
+    const text = String(command ?? '');
+    return suppress ? ` ${text}` : text;
+}
+
+async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal, suppressHistory = true }) {
     const started = Date.now();
     const empty = { exitCode: null, timedOut: false, cancelled: false, durationMs: 0, truncated: false, stdout: '', stderr: '', error: null };
     if (signal?.aborted) {
@@ -527,10 +590,14 @@ async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal }) {
         terminal = null;
     }
     if (!terminal) {
-        // The terminal is **visible**: the commands of the agent are the work of the
-        // user, and a hidden terminal breaks the integration of the shell — the
-        // `executeCommand` of it needs a shell that is really running.
-        terminal = vscode.window.createTerminal({ name: 'U2RE Agent', cwd: locate(vscode, cwd, cwd) });
+        // The terminal is **transient** when the history is suppressed: the shell of the
+        // agent is not a session of the user, and the terminal must not come back with
+        // the next start of the editor.
+        terminal = vscode.window.createTerminal({
+            name: 'U2RE Agent',
+            cwd: locate(vscode, cwd, cwd),
+            isTransient: suppressHistory,
+        });
         terminals.set(key, terminal);
     }
     let integration;
@@ -544,13 +611,20 @@ async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal }) {
         terminals.delete(key);
         return { ...empty, durationMs: Date.now() - started, error: error?.message || String(error) };
     }
-    const execution = integration.executeCommand(commandText);
+    // The preamble is sent once per terminal: it teaches the shell to keep the commands
+    // of the agent out of the history of the system.
+    if (suppressHistory && !preambles.has(key)) {
+        preambles.add(key);
+        integration.executeCommand(historyPreamble(detectShellFamily(vscode)));
+    }
+    const execution = integration.executeCommand(historyLine(commandText, suppressHistory));
     const ending = waitForExit(vscode, execution, timeoutMs, signal);
     const output = await collectOutput(execution.read());
     const end = await ending;
     if (end.timedOut || end.cancelled) {
         terminal.dispose?.();
         terminals.delete(key);
+        preambles.delete(key);
     }
     return {
         exitCode: end.exitCode,
@@ -567,6 +641,8 @@ async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal }) {
 export function createWorkspaceIo(vscode, root) {
     return {
         root,
+        /** The terminal of the agent keeps its commands out of the history of the system. */
+        suppressHistory: true,
         async readFile(abs) {
             const doc = findDocument(vscode, abs);
             if (doc) {
@@ -660,7 +736,10 @@ export function createWorkspaceIo(vscode, root) {
             await walk(from, '');
         },
         spawn(spec, options = {}) {
-            return runInTerminal(vscode, spec.commandLine, options);
+            return runInTerminal(vscode, spec.commandLine, {
+                suppressHistory: this.suppressHistory !== false,
+                ...options,
+            });
         },
     };
 }
