@@ -45,17 +45,60 @@ import { spawn } from 'node:child_process';
 export const ACP_PROTOCOL_VERSION = 1;
 
 /**
- * The start of the child process of the agent.
+ * The command of the shell, with the arguments of it quoted.
  *
- * The protocol is a stream of lines over the standard input and the standard output, so
- * the child is a plain process — the same one the terminal of the editor would start.
+ * The shell of Windows is `cmd.exe`, and it knows three things the spawn of the standard
+ * library does not:
+ *
+ *   - the **shims** of npm: `ai-serve` is `ai-serve.cmd`, and the spawn of the standard
+ *     library looks for the program itself — so `spawn('ai-serve')` fails with `ENOENT`;
+ *   - the **quoting** of the paths: a path with spaces in it needs the quotes, and the
+ *     spawn of the standard library does not put them;
+ *   - the **aliases** of the machine.
+ *
+ * So the agent starts through the shell, and the shell is given the command in the form
+ * it understands: the name of the program when it is a name, and the quoted path when
+ * the user pointed at a file.
+ *
+ * @param {string} command
+ * @param {string[]} args
+ * @returns {string}
+ */
+export function shellCommand(command, args = []) {
+    const text = String(command ?? '').trim();
+    const quoted = text.includes(' ') ? `"${text}"` : text;
+    const rest = args.map((item) => {
+        const word = String(item ?? '');
+        return word.includes(' ') ? `"${word}"` : word;
+    });
+    return [quoted, ...rest].join(' ');
+}
+
+/**
+ * The start of the agent, the way the shell of the machine starts it.
+ *
+ * The transport of the Agent Client Protocol is the one exception of the tree: it
+ * speaks over the standard input of a child process, and there is no API of the editor
+ * that speaks it. So the child starts through the shell of the machine — the shell
+ * knows the shims of npm, and the agent of the house is a shim.
  *
  * @param {string} command
  * @param {string[]} args
  * @param {object} options
  * @returns {object}
  */
-const defaultSpawn = (command, args, options) => spawn(command, args, options);
+export function startAgent(command, args = [], options = {}) {
+    if (process.platform !== 'win32') {
+        return spawn(command, args, options);
+    }
+    // The whole command is one string, so the shell parses it — and the arguments of
+    // the protocol must not be parsed by it again.
+    return spawn(shellCommand(command, args), [], {
+        ...options,
+        shell: true,
+    });
+}
+
 
 /** The methods of the protocol the client uses. */
 export const ACP_METHODS = Object.freeze({
@@ -445,15 +488,20 @@ export function createAcpClient({
         if (child) {
             return;
         }
-        const spawnFn = typeof spawn === 'function' ? spawn : defaultSpawn;
         try {
-            child = spawnFn(command, Array.isArray(args) ? args.map(String) : ['acp'], {
+            const options = {
                 cwd,
                 env,
                 stdio: ['pipe', 'pipe', 'pipe'],
                 windowsHide: true,
-            });
-        } catch (error) {
+            };
+            const wanted = Array.isArray(args) ? args.map(String) : ['acp'];
+            if (typeof spawn === 'function') {
+                // The test brings its own spawn: it must see the command as it is.
+                child = spawn(command, wanted, options);
+            } else {
+                child = startAgent(command, wanted, options);
+            }        } catch (error) {
             child = null;
             onStatus?.(error?.message ?? String(error));
             return;

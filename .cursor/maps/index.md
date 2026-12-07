@@ -14,7 +14,7 @@ Do not start with repo-wide Grep. Open one row, then search inside that file.
 | Bus frames / tool catalog | `src/agent/protocol.mjs` |
 | Tools of the editor | `src/agent/processing.mjs` |
 | Rights of the held tools | `src/agent/approval.mjs` |
-| ACP transport (optional) | `src/agent/acp.mjs` |
+| ACP transport (optional) | `src/agent/acp.mjs` (`startAgent`, `shellCommand`) |
 | Models of the house | `src/agent/models.mjs` |
 | Attachments of a question | `src/agent/attachments.mjs`, `src/agent/inputs.mjs` |
 | Markdown of the answer | `src/agent/markdown.mjs` |

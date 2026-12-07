@@ -78,6 +78,25 @@ The bus is the default: it is the way of the house, and it keeps the terminal an
 buffers of the editor. The ACP is the standard protocol — the agent is a child process of
 the editor, and any editor that knows the protocol may speak to the same agent.
 
+#### The program of the agent starts through the shell
+
+The ACP transport is the one place of the tree where the agent is a **child process**,
+and the standard library of Node does not know the programs of npm: `ai-serve` is a
+**shim** — `ai-serve.cmd` for the command line and `ai-serve.ps1` for PowerShell — and
+`spawn('ai-serve')` fails with `ENOENT` on Windows.
+
+So the agent starts through the shell of the machine, and the shell is given the command
+in the form it understands: the name of the program, or the quoted path when the user
+pointed `vext.agent.command` at a file. The quotes matter — a path with spaces in it is
+cut by the shell at the first space, and the agent never starts.
+
+The bus does not need any of it: the server starts through the terminal of the editor
+(`ShellExecution`), and the terminal knows the shims.
+
+The ACP refuses to start while a bus server is running — the record of the running
+server is in the home of the house, and the agent of the protocol takes it. So the two
+transports do not live at the same time on the same machine.
+
 The extension talks to two servers and knows both of them:
 
 | Server | Home | Protocol |
@@ -357,7 +376,7 @@ editor, because the program lives outside of the editor.
 
 The frames of the extension must be the frames of the server, and no unit test can prove
 it: the server is a process, and the tests of the extension never start it. So there are
-two checks that do it, and they need a running server:
+checks that do it, and they need a running server:
 
 ```bash
 # the server, in its own terminal
@@ -375,6 +394,8 @@ node scripts/check-models.mjs ws://127.0.0.1:8765 <token>
 node scripts/check-model-attachments.mjs ws://127.0.0.1:8765 <token>
 # the budget of the turns reaches the loop of the model
 node scripts/check-max-turns.mjs ws://127.0.0.1:8765 <token>
+# the handshake of the ACP — the agent starts as a child process
+node scripts/check-acp.mjs
 # the command of the model goes through the terminal of the editor
 node scripts/check-terminal.mjs ws://127.0.0.1:8765 <token>
 # the drop and the paste of the panel, in a real browser

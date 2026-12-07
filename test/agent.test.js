@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 
 import { agentHtml } from '../src/agent/html.mjs';
-import { createAcpClient } from '../src/agent/acp.mjs';
+import { createAcpClient, shellCommand } from '../src/agent/acp.mjs';
 import { detectKind, readAttachment } from '../src/agent/attachments.mjs';
 import { approvalKey, createApprovalGate } from '../src/agent/approval.mjs';
 import { createBus } from '../src/agent/bus.mjs';
@@ -2368,6 +2368,22 @@ suite('agent acp', () => {
         const request = JSON.parse(line.trim());
         state.listeners['stdout:data'](`${JSON.stringify({ jsonrpc: '2.0', id: request.id, result })}\n`);
     }
+
+    test('the command of the agent is quoted for the shell', () => {
+        // The shell of the machine knows the shims of npm — `ai-serve` is `ai-serve.cmd`
+        // — and the spawn of the standard library does not: it fails with `ENOENT`. So
+        // the agent starts through the shell, and the shell is given the command in the
+        // form it understands.
+        assert.strictEqual(shellCommand('ai-serve', ['acp']), 'ai-serve acp');
+        // A path with spaces in it needs the quotes: without them the shell cuts the
+        // command at the first space and the agent never starts.
+        assert.strictEqual(
+            shellCommand('C:\\Program Files\\ai-serve\\agent.cmd', ['acp']),
+            '"C:\\Program Files\\ai-serve\\agent.cmd" acp',
+        );
+        // The arguments of the protocol are quoted too.
+        assert.strictEqual(shellCommand('ai-serve', ['acp', 'a b']), 'ai-serve acp "a b"');
+    });
 
     test('greets the agent and opens a session', async () => {
         const { child, state } = fakeAgent();

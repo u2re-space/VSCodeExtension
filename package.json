@@ -874,6 +874,7 @@
         "check-types": "tsc --noEmit",
         "check-webview": "node scripts/check-webview.mjs",
         "check:max-turns": "node scripts/check-max-turns.mjs",
+        "check:acp": "node scripts/check-acp.mjs",
         "lint": "eslint src --fix",
         "test": "vscode-test"
     },
