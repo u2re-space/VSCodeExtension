@@ -98,17 +98,28 @@ suite('Manager module symlink helpers', () => {
         );
     });
 
-    test('labels a project symlink with the relative path of the original directory', () => {
+    test('labels a project symlink with the path inside the workspace', () => {
         const helpers = managerModule.__managerTest;
         assert.ok(helpers, 'expected manager test helpers to be exported');
 
+        // The original of the project is beside the workspace — and `../fest-core` is a
+        // path the user cannot open from the panel. So the path of the link is shown.
         assert.strictEqual(
             helpers.moduleDisplayLabel(
                 './modules/projects/alias',
                 path.resolve('/Projects/fest-core'),
                 path.resolve('/Projects/workspace')
             ),
-            '../fest-core'
+            './modules/projects/alias'
+        );
+        // The original inside the workspace: the path of the original is the better one.
+        assert.strictEqual(
+            helpers.moduleDisplayLabel(
+                './modules/projects/alias',
+                path.resolve('/Projects/workspace/packages/fest-core'),
+                path.resolve('/Projects/workspace')
+            ),
+            './packages/fest-core'
         );
         assert.strictEqual(
             helpers.moduleDisplayLabel(
@@ -117,6 +128,27 @@ suite('Manager module symlink helpers', () => {
             ),
             './modules/projects/fest-core'
         );
+    });
+
+    test('keeps the path of the link when the original is outside of the workspace', () => {
+        const helpers = managerModule.__managerTest;
+        assert.ok(helpers, 'expected manager test helpers to be exported');
+
+        // The path of the link wins: the row of the panel must name a path of the
+        // workspace, and `../fest-core` is not one.
+        assert.strictEqual(
+            helpers.pickModuleRelForDisplay('./modules/projects/alias', '../fest-core'),
+            './modules/projects/alias'
+        );
+        // The original inside the workspace wins: it is the shorter and the real one.
+        assert.strictEqual(
+            helpers.pickModuleRelForDisplay('./modules/projects/alias', './packages/fest-core'),
+            './packages/fest-core'
+        );
+        // Nothing to choose from.
+        assert.strictEqual(helpers.pickModuleRelForDisplay('./modules/projects/alias', null), './modules/projects/alias');
+        assert.strictEqual(helpers.pickModuleRelForDisplay(null, './packages/fest-core'), './packages/fest-core');
+        assert.strictEqual(helpers.pickModuleRelForDisplay(null, null), null);
     });
 
     test('rejects flag-like ghosts and missing module directories', async () => {

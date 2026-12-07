@@ -47,6 +47,26 @@ npm install -g @u2ai/webdev
 
 ---
 
+## The Manager View
+
+The Manager View lives in the side bar (`Manager View`). It finds the projects of the
+workspace — the folders with a manifest of their own — and lets the user act on them:
+open them, run the commands of the catalog in them, and so on.
+
+### The projects behind a link
+
+The house keeps its projects **beside** the workspace: `C:\Projects\submodules` holds
+them, and the workspace links to it with `submodules -> ..\submodules`. The Manager View
+shows them, and three things about them needed care:
+
+| | |
+|---|---|
+| The search of the editor does not go into a folder that is a symbolic link | The scan of the panel reads the links of the root of the workspace and searches **with the link as the root** — the projects behind it are found that way. |
+| The paths of the editor differ in the case of the letters | The editor writes the path of the workspace with the case of the drive it was opened with (`C:/…`), and the search writes the file it found with the case of the disk (`c:/…`). The comparison of the paths is case-insensitive on Windows — otherwise the relative path is a way out of the workspace, and every module behind a link is lost. |
+| The original of a project behind a link is outside of the workspace | The row of the panel names the path **inside** the workspace (`./submodules/u2ai-server`), not the path of the original (`../submodules/u2ai-server`) — the second one is a path the user cannot open. The commands of the row still run in the real project. |
+
+---
+
 ## The agent panel
 
 The panel of the agent lives in the side bar (`Universal AI`). It starts a run on the bus

@@ -9,6 +9,7 @@ Do not start with repo-wide Grep. Open one row, then search inside that file.
 | Action catalog / theme | `src/views/managerActions.ts` |
 | Manager HTML + CSP | `src/views/webview.ts` |
 | Manager webview client | `icons/actions.mjs` |
+| The projects behind a link | `src/views/manager.ts` (`findModulesBehindLinks`, `moduleRelFromUri`) |
 | GPTunnel views | `src/web/webview.mjs` |
 | Agent WebSocket / completion | `src/agent/index.mjs` |
 | Bus frames / tool catalog | `src/agent/protocol.mjs` |

@@ -47,10 +47,37 @@ function pathBasename(p: string): string {
     return p.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() || '';
 }
 
+/**
+ * The path of a project that leaves the workspace is not a path the user can open.
+ *
+ * The house keeps its projects **beside** the workspace: `C:\Projects\submodules` holds
+ * them, and the workspace links to it with `submodules -> ..\submodules`. The original
+ * of such a project is outside of the workspace — and a path like `../submodules/x` in
+ * the panel is a path the user cannot open and cannot make sense of: the panel is about
+ * the projects of the workspace, and the link is part of the workspace.
+ *
+ * So the path inside the workspace wins: the link path is `./submodules/u2ai-server`,
+ * and it is the way the user reaches the project from the panel.
+ *
+ * @param {string} linkRel the path inside the workspace
+ * @param {string|null} realRel the path of the original, outside of it
+ * @returns {string|null}
+ */
+function pickModuleRelForDisplay(linkRel: string | null, realRel: string | null): string | null {
+    if (!linkRel) { return realRel; }
+    if (!realRel) { return linkRel; }
+    // The path of the original leaves the workspace: the path of the link is shown.
+    if (realRel.startsWith('..')) { return linkRel; }
+    return realRel;
+}
+
 function moduleDisplayLabel(rel: string, realFsPath: string | undefined, wsdFsPath?: string): string {
     if (realFsPath && wsdFsPath) {
         const realRel = relFromWorkspaceFs(wsdFsPath, realFsPath);
-        if (realRel) { return realRel; }
+        // The original of a project behind a link is outside of the workspace, and the
+        // path of it is not a path the user can open — so the path of the link is shown.
+        if (realRel && !realRel.startsWith('..')) { return realRel; }
+        return rel;
     }
     if (!realFsPath) { return rel; }
     const original = pathBasename(realFsPath);
@@ -396,6 +423,12 @@ function relFromWorkspaceFs(wsdFs: string, targetFs: string): string | null {
 /**
  * Path of dirUri relative to the selected workspace folder. URI-based so it behaves the
  * same for file, vscode-remote and vscode-vfs workspaces on Windows and Linux.
+ *
+ * The comparison of the paths is **case-insensitive on Windows**: the editor writes the
+ * path of the workspace with the case of the drive it was opened with (`C:/…`), and the
+ * search of the editor writes the file it found with the case of the disk (`c:/…`). The
+ * relative path of two such paths is a way out of the workspace — and every module
+ * behind a link was lost that way.
  */
 function moduleRelFromUri(wsdUri: vscode.Uri, dirUri: vscode.Uri): string | null {
     if (!wsdUri || !dirUri) { return null; }
@@ -403,7 +436,12 @@ function moduleRelFromUri(wsdUri: vscode.Uri, dirUri: vscode.Uri): string | null
 
     const from = normalizeUriPath(wsdUri);
     const to = normalizeUriPath(dirUri);
-    let rel = path.posix.relative(from, to).replace(/\\/g, '/');
+    // Windows does not know the case of the letters of a path; Linux does.
+    const insensitive = process.platform === 'win32';
+    let rel = path.posix.relative(
+        insensitive ? from.toLowerCase() : from,
+        insensitive ? to.toLowerCase() : to,
+    ).replace(/\\/g, '/');
     if (!rel || rel === '.') { return './'; }
     if (path.posix.isAbsolute(rel) || /^[a-zA-Z]:/.test(rel)) { return null; }
 
@@ -452,7 +490,9 @@ class ModuleCollector {
         const realFs = tryRealpathForUri(dirUri);
         const canonicalUri = realFs ? uriForFsPath(this.vscodeAPI, dirUri, realFs) : dirUri;
         const realRel = realFs ? moduleRelFromUri(this.wsdUri, canonicalUri) : null;
-        const rel = pickModuleRel(linkRel, realRel);
+        // The path of the link wins when the original is outside of the workspace: the
+        // panel is about the projects of the workspace, and the link is part of it.
+        const rel = pickModuleRelForDisplay(linkRel, realRel);
         if (!rel || relPathIsExcluded(rel)) { return false; }
 
         const pathKey = uriPathKey(canonicalUri);
@@ -545,8 +585,11 @@ async function annotateModuleViews(
         const uri = joinModuleUri(vscodeAPI, wsdUri, rel);
         const realFs = tryRealpathForUri(uri);
         const realRel = realFs ? moduleRelFromUri(wsdUri, uriForFsPath(vscodeAPI, uri, realFs)) : null;
-        const modulePath = realRel ?? rel;
-        return { path: modulePath, label: realRel ?? moduleDisplayLabel(rel, realFs, wsdUri.fsPath) };
+        // The path of the link wins when the original is outside of the workspace: the
+        // row of the panel must name a path the user can open.
+        const modulePath = pickModuleRelForDisplay(rel, realRel) ?? rel;
+        const label = moduleDisplayLabel(modulePath, realFs, wsdUri.fsPath);
+        return { path: modulePath, label };
     });
 }
 
@@ -812,6 +855,83 @@ async function findModulesByPackageJson(
     }
 }
 
+/**
+ * The projects behind the links of the workspace.
+ *
+ * The search of the editor does **not** go into a folder that is a symbolic link: the
+ * pattern `**\/package.json` from the root of the workspace never reaches the projects
+ * behind `submodules -> ..\submodules`. The house keeps its projects beside the
+ * workspace, so the panel of the workspace would show nothing.
+ *
+ * So the links of the root are read on their own: the entries of a link are readable
+ * (the editor sees the folder behind it), and the search **with the link as the root**
+ * finds the projects inside it.
+ *
+ * The depth of the links is small — the links of the root of the workspace — so the
+ * step is quick.
+ *
+ * @param {ModuleCollector} collector
+ * @param {any} vscodeAPI
+ * @param {vscode.Uri} wsdUri
+ * @param {number} deadlineMs
+ * @param {number} maxResults
+ * @returns {Promise<void>}
+ */
+async function findModulesBehindLinks(
+    collector: ModuleCollector,
+    vscodeAPI: any,
+    wsdUri: vscode.Uri,
+    deadlineMs: number,
+    maxResults: number
+): Promise<void> {
+    if (Date.now() >= deadlineMs) { return; }
+
+    // The links of the root of the workspace: the house puts its projects there.
+    let entries: [string, number][] = [];
+    try {
+        entries = await vscodeAPI.workspace.fs.readDirectory(wsdUri);
+    } catch {
+        return;
+    }
+
+    for (const [name, type] of entries) {
+        if (Date.now() >= deadlineMs) { return; }
+        if (name.startsWith('.') || EXCLUDE_DIRS.has(name)) { continue; }
+        if (!isSymbolicLinkType(type, vscodeAPI.FileType.SymbolicLink)) { continue; }
+
+        const linkUri = vscodeAPI.Uri.joinPath(wsdUri, name);
+        // The link must be a folder: a link to a file is not a place for the projects.
+        if (!(await isDirectoryEntry(vscodeAPI, linkUri, type))) { continue; }
+
+        // The link itself may be a project.
+        if (await hasProjectMarker(vscodeAPI, linkUri)) {
+            await collector.addDirUri(linkUri);
+        }
+
+        // The projects behind it: the search with the link as the root finds them.
+        const source = new vscodeAPI.CancellationTokenSource();
+        const timer = setTimeout(() => source.cancel(), Math.max(400, deadlineMs - Date.now()));
+        try {
+            const files = await vscodeAPI.workspace.findFiles(
+                new vscodeAPI.RelativePattern(linkUri, FIND_PACKAGE_JSON),
+                FIND_EXCLUDE,
+                maxResults,
+                source.token
+            );
+            for (const fileUri of files) {
+                const moduleUri = vscodeAPI.Uri.joinPath(fileUri, '..');
+                if (!moduleRelFromUri(wsdUri, moduleUri)) { continue; }
+                await collector.addDirUri(moduleUri);
+            }
+        } catch {
+            /* cancelled or remote overload */
+        } finally {
+            clearTimeout(timer);
+            source.dispose();
+        }
+    }
+}
+
 async function runModuleScan(
     vscodeAPI: any,
     wsdUri: vscode.Uri,
@@ -835,6 +955,11 @@ async function runModuleScan(
         await findModulesByQuickProbe(collector, vscodeAPI, wsdUri);
         await publish();
 
+        // The projects behind the links of the root: the search of the editor does not
+        // go into a folder that is a symbolic link, so they are found on their own.
+        await findModulesBehindLinks(collector, vscodeAPI, wsdUri, deadlineMs, findMaxResults);
+        await publish();
+
         if (collector.toList().length <= 1 && Date.now() < deadlineMs) {
             await findModulesByPackageJson(collector, vscodeAPI, wsdUri, deadlineMs, findMaxResults);
             await publish();
@@ -845,7 +970,10 @@ async function runModuleScan(
 
     const scanPromise = scanWork();
     let timedOut = false;
-    //let timer: ReturnType<typeof setTimeout> | undefined;
+    // The wait of the hard timeout is a **timer**, never a microtask: a microtask fires
+    // before the work of the scan even starts, so the scan would always answer with the
+    // old list of the modules — and the panel would show nothing but the root.
+    let timer: ReturnType<typeof setTimeout> | undefined;
     // Do not discard a slow remote scan: publish its final result after the timeout.
     scanPromise.then((modules) => {
         if (timedOut) { onFinal?.(modules); }
@@ -853,15 +981,15 @@ async function runModuleScan(
 
     const result = await Promise.race([
         scanPromise,
-        new Promise<string[]>((resolve) => { // @ts-ignore
-            return queueMicrotask?.(() => {
+        new Promise<string[]>((resolve) => {
+            timer = setTimeout(() => {
                 timedOut = true;
                 // Do not await fs checks here: a disconnected remote can hang them forever.
                 resolve(mergeModuleLists(stale, extra));
-            });
+            }, hardTimeoutMs);
         }),
     ]);
-    //if (timer) { clearTimeout(timer); }
+    if (timer) { clearTimeout(timer); }
     return result;
 }
 
@@ -892,15 +1020,19 @@ async function scanWorkspaceModules(
 
     if (!force && cache.inflight) {
         try {
+            // The wait of the running scan is a **timer**: a microtask fires before the
+            // scan does any work, and the panel would answer with the old list.
+            let timer: ReturnType<typeof setTimeout> | undefined;
             const mods = await Promise.race([
                 cache.inflight,
-                new Promise<string[]>((resolve) => { // @ts-ignore
-                    return queueMicrotask?.(() => {
+                new Promise<string[]>((resolve) => {
+                    timer = setTimeout(() => {
                         // Same reason as in runModuleScan: never block the refresh on hung fs calls.
                         resolve(mergeModuleLists(cache.modules, extra));
-                    });
+                    }, hardTimeoutMs);
                 }),
             ]);
+            if (timer) { clearTimeout(timer); }
             return await filterLiveModules(vscodeAPI, wsdUri, mods, extra);
         } catch {
             return await filterLiveModules(vscodeAPI, wsdUri, cache.modules || ['./'], extra);
@@ -1633,10 +1765,13 @@ export const __managerTest = {
     isDirectoryType,
     isFileType,
     pickModuleRel,
+    pickModuleRelForDisplay,
     moduleDisplayLabel,
     relFromWorkspaceFs,
     moduleRelFromUri,
     resolveActionFsPath,
     isValidModulePath,
     filterLiveModules,
+    annotateModuleViews,
+    runModuleScan,
 };
