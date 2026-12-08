@@ -193,8 +193,25 @@ its requests, and a question that lives on would answer a request that is not th
 ### The terminal of the agent
 
 The commands of the agent run in the terminal of the editor, and the terminal is
-**shown**: a terminal that runs in the background without appearing in the panel looks
-like a terminal that does nothing at all.
+**shown** by default: a terminal that runs in the background without appearing in the
+panel looks like a terminal that does nothing at all.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `vext.agent.terminal.visibility` | `show` | `show` keeps the terminal in the panel, `hide` runs the commands in the background, and `close` shows the terminal for the time of the command and closes it after. |
+
+The **shell** of the commands is the default of the machine of the user — and the model
+is told which one it is. The model writes the commands of the shell it knows, and the
+commands of another shell fail: the model saw the error, read another file, and then
+another — the run went in circles until the budget of the turns was gone.
+
+### The memory of the files
+
+The editor keeps the **memory of the files it has read**: the second reading of a file
+is answered from the memory, with the note that the file has not changed. The model
+reads the same file again and again — the context of the run grows, and the model loses
+the thread of what it has seen. The memory dies with the run, and the writing of a file
+makes it stale.
 
 ### The keys of the house and the server the extension starts
 

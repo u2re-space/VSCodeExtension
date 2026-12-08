@@ -449,6 +449,7 @@ export async function agent(context) {
     const workspaceIo = (root) => {
         const io = createWorkspaceIo(vscode, root);
         io.suppressHistory = settingsOf().terminalHistory !== 'persist';
+        io.terminalVisibility = settingsOf().terminalVisibility;
         return io;
     };
 
@@ -1234,6 +1235,9 @@ export async function agent(context) {
                 // and with what budget of the turns.
                 trace(`the run starts: the command ${message.command}, the model ${typeof message.model === 'string' && message.model.trim() ? message.model : '(the house)'}, the budget ${budgetOfTurns(message.maxTurns, settingsOf().maxTurns) ?? '(the house)'}`);
                 trace(`the question: ${String(message.prompt ?? '').slice(0, 300)}`);
+                // The shell of the commands: the model writes the commands of the shell
+                // it knows, and the trace says which one it is.
+                trace(`the shell of the commands: ${workspaceIo(cwd).shell}`);
                 const result = bus.submit({
                     command: message.command,
                     prompt: message.prompt,
@@ -1248,8 +1252,8 @@ export async function agent(context) {
                     attachments: Array.isArray(message.attachments) ? message.attachments : [],
                     // The budget of the turns of the run: the mode of the panel knows
                     // how much the work needs, and the server has one budget for
-                    // every run. The setting multiplies it: the work of a big project
-                    // needs more turns than the budget of the mode.
+                    // every run. The setting is the budget: the user knows his
+                    // project better than the house does.
                     maxTurns: budgetOfTurns(message.maxTurns, settingsOf().maxTurns),
                 });
                 if (result && typeof result.then === 'function') {

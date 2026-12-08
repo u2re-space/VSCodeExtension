@@ -583,6 +583,18 @@
                     "default": "suppress",
                     "description": "Whether the commands of the agent are written into the history of the terminal of the system."
                 },
+                "vext.agent.terminal.visibility": {
+                    "type": "string",
+                    "scope": "machine",
+                    "enum": ["show", "hide", "close"],
+                    "enumDescriptions": [
+                        "The terminal of the agent is shown while the command runs.",
+                        "The terminal of the agent stays in the background: the commands run, and the panel of the terminal stays clean.",
+                        "The terminal of the agent is shown while the command runs and is closed after it."
+                    ],
+                    "default": "show",
+                    "description": "Whether the terminal of the agent is shown in the panel of the terminal."
+                },
                 "vext.agent.maxTurns": {
                     "type": "integer",
                     "scope": "window",

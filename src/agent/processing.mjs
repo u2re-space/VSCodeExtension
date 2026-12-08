@@ -1,6 +1,16 @@
 import { PROCESSABLE, TOOL_ALIASES } from './protocol.mjs';
 
-const READ_LIMIT = 256 * 1024;
+/**
+ * The limit of one answer of the reading of a file.
+ *
+ * The answer of a tool is the context of the next turn of the model. A file of 256
+ * kilobytes is a quarter of the context of a turn — and the model, which sees the file
+ * whole, reads the same file again and again, and the run goes in circles.
+ *
+ * So the answer is cut: the model is told that the file is longer, and it reads the
+ * part it needs with `start_line` and `end_line`.
+ */
+const READ_ANSWER_LIMIT = 48 * 1024;
 const WRITE_LIMIT = 4 * 1024 * 1024;
 const SEARCH_FILE_LIMIT = 1024 * 1024;
 const LIST_LIMIT = 400;
@@ -337,6 +347,53 @@ function quoteSh(value) {
     return `'${String(value).replaceAll("'", "'\\''")}'`;
 }
 
+/**
+ * The shell of the command, when the model does not name one.
+ *
+ * The model writes the commands of the shell it knows — and it knows the shell of the
+ * machine of the developer, not the machine of the user. So the command went to the
+ * terminal as it was written, and the shell of the user answered it with an error: the
+ * model saw "ls: not found" (or the PowerShell complaint about the parameters), and it
+ * read another file, and then another — the run went in circles until the budget of the
+ * turns was gone.
+ *
+ * So the shell is named: the default of the machine of the user, and the model is told
+ * what it is.
+ *
+ * @param {any} vscode
+ * @returns {string} the name of the shell
+ */
+export function defaultShell(vscode) {
+    if (process.platform !== 'win32') {
+        return 'bash';
+    }
+    const def = String(
+        vscode?.workspace?.getConfiguration?.('terminal.integrated')?.get?.('defaultProfile.windows', 'PowerShell')
+        || 'PowerShell',
+    ).toLowerCase();
+    if (def.includes('bash') || def.includes('wsl')) {
+        return 'bash';
+    }
+    // "Command Prompt" is the name of the profile of cmd.
+    if (def.includes('cmd') || def.includes('command prompt')) {
+        return 'cmd';
+    }
+    if (def.includes('git') || def.includes('nu')) {
+        return 'bash';
+    }
+    return 'powershell';
+}
+
+/**
+ * The line of the command.
+ *
+ * The shell is always named: the command of the model is the command of the shell it
+ * was written for, and the terminal of the editor has its own default.
+ *
+ * @param {string} command
+ * @param {string} shell
+ * @returns {string}
+ */
 function commandLine(command, shell) {
     switch (shell) {
         case 'powershell':
@@ -583,7 +640,7 @@ export function historyLine(command, suppress) {
     return suppress ? ` ${text}` : text;
 }
 
-async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal, suppressHistory = true }) {
+async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal, suppressHistory = true, visibility = 'show' }) {
     const started = Date.now();
     const empty = { exitCode: null, timedOut: false, cancelled: false, durationMs: 0, truncated: false, stdout: '', stderr: '', error: null };
     if (signal?.aborted) {
@@ -609,13 +666,20 @@ async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal, supp
         });
         terminals.set(key, terminal);
     }
-    // The terminal is **shown**: the commands of the agent are the work of the user, and
-    // a terminal that runs in the background without appearing in the panel looks like
-    // a terminal that does nothing at all.
-    try {
-        terminal.show?.(true);
-    } catch {
-        /* the window is closed */
+    // The terminal is **shown** by default: the commands of the agent are the work of
+    // the user, and a terminal that runs in the background without appearing in the
+    // panel looks like a terminal that does nothing at all.
+    //
+    // The user may have it another way: `hide` keeps it in the background, and `close`
+    // shows it for the time of the command and closes it after — so the panel of the
+    // terminal stays clean.
+    const shown = visibility !== 'hide';
+    if (shown) {
+        try {
+            terminal.show?.(true);
+        } catch {
+            /* the window is closed */
+        }
     }
     let integration;
     try {
@@ -642,6 +706,12 @@ async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal, supp
         terminal.dispose?.();
         terminals.delete(key);
         preambles.delete(key);
+    } else if (visibility === 'close') {
+        // The terminal is closed after the command: the user wanted it out of the way,
+        // and the next command will make a new one.
+        terminal.dispose?.();
+        terminals.delete(key);
+        preambles.delete(key);
     }
     return {
         exitCode: end.exitCode,
@@ -660,6 +730,23 @@ export function createWorkspaceIo(vscode, root) {
         root,
         /** The terminal of the agent keeps its commands out of the history of the system. */
         suppressHistory: true,
+        /** The shell of the commands of the agent: the default of the machine of the user. */
+        shell: defaultShell(vscode),
+        /**
+         * The visibility of the terminal of the agent: `show`, `hide` or `close`.
+         *
+         * `close` shows the terminal for the time of the command and closes it after —
+         * so the panel of the terminal stays clean.
+         */
+        terminalVisibility: 'show',
+        /**
+         * The memory of the files that were read.
+         *
+         * The model reads the same file again and again — the context of the run grows,
+         * and the model loses the thread of what it has seen. So the editor remembers
+         * the files, and the second reading of one is answered from the memory.
+         */
+        readMemory: new Map(),
         async readFile(abs) {
             const doc = findDocument(vscode, abs);
             if (doc) {
@@ -755,6 +842,7 @@ export function createWorkspaceIo(vscode, root) {
         spawn(spec, options = {}) {
             return runInTerminal(vscode, spec.commandLine, {
                 suppressHistory: this.suppressHistory !== false,
+                visibility: this.terminalVisibility ?? 'show',
                 ...options,
             });
         },
@@ -843,6 +931,20 @@ async function listFiles(args, io, signal) {
     return { output: text, summary: `${lines.length} записей` };
 }
 
+/**
+ * The answer of the reading of a file, with the memory of it.
+ *
+ * The model reads the same file again and again: the context of the run grows, and the
+ * model loses the thread of what it has already seen. So the editor keeps the memory of
+ * the files it has read, and the second reading of a file is answered from the memory —
+ * with the note that the file has not changed.
+ *
+ * The memory is the memory of the **run**: a new run reads the files again.
+ *
+ * @param {object} args
+ * @param {object} io
+ * @returns {Promise<{ output: string, summary: string }>}
+ */
 async function readFileTool(args, io) {
     const file = args.path;
     const { abs, rel } = await resolveInside(io, file, { allowRoot: false });
@@ -858,6 +960,14 @@ async function readFileTool(args, io) {
     }
     if (info.size > WRITE_LIMIT) {
         throw new Error(`Файл больше лимита ${formatBytes(WRITE_LIMIT)}.`);
+    }
+    // The memory of the file: the second reading of it is answered from it.
+    const remembered = io.readMemory?.get(rel);
+    if (remembered && remembered.size === info.size) {
+        return {
+            output: `# ${rel} — уже прочитан (${remembered.lines} строк, ${formatBytes(info.size)}); содержимое не изменилось.`,
+            summary: `${file}: уже прочитан`,
+        };
     }
     const buffer = await io.readFile(abs);
     if (!buffer) {
@@ -882,15 +992,17 @@ async function readFileTool(args, io) {
     let selected = lines.slice(from - 1, to);
     let bytes = byteLength(selected.join('\n'));
     let truncated = false;
-    while (bytes > READ_LIMIT && selected.length > 1) {
-        selected = selected.slice(0, Math.max(1, Math.floor(selected.length * (READ_LIMIT / bytes) * 0.9)));
+    while (bytes > READ_ANSWER_LIMIT && selected.length > 1) {
+        selected = selected.slice(0, Math.max(1, Math.floor(selected.length * (READ_ANSWER_LIMIT / bytes) * 0.9)));
         bytes = byteLength(selected.join('\n'));
         truncated = true;
         to = from + selected.length - 1;
     }
     const width = String(to).length;
     const numbered = selected.map((line, index) => `${String(from + index).padStart(width)}| ${line}`).join('\n');
-    const header = `# ${rel} — строки ${from}-${to} из ${total}${truncated ? ' (усечено по размеру; запросите диапазон)' : ''}`;
+    const header = `# ${rel} — строки ${from}-${to} из ${total}${truncated ? ' (усечено по размеру; запросите диапазон start_line/end_line)' : ''}`;
+    // The file goes into the memory: the second reading of it is answered from it.
+    io.readMemory?.set(rel, { size: info.size, lines: total });
     return { output: `${header}\n${numbered}`, summary: `${file}: строки ${from}-${to}/${total}` };
 }
 
@@ -1017,6 +1129,8 @@ async function writeFileTool(args, io) {
     }
     await io.writeFile(abs, args.content);
     const created = !existing;
+    // The file changed: the memory of it is stale.
+    io.readMemory?.delete(rel);
     return {
         output: `${created ? 'Создан' : 'Перезаписан'} ${rel} (${formatBytes(byteLength(args.content))}).`,
         summary: `${created ? '+' : '~'} ${rel}`,
@@ -1051,6 +1165,8 @@ async function replaceInFile(args, io) {
         throw new Error(`Содержимое больше лимита ${formatBytes(WRITE_LIMIT)}.`);
     }
     await io.writeFile(abs, updated);
+    // The file changed: the memory of it is stale.
+    io.readMemory?.delete(rel);
     return {
         output: `Изменён ${rel}: замен ${args.all ? count : 1}.`,
         summary: `~ ${rel}`,
@@ -1120,7 +1236,12 @@ async function runCommandTool(args, io, signal) {
     }
     const cwd = args.cwd ? (await resolveInside(io, args.cwd)).abs : io.root;
     const timeoutMs = commandTimeout(args);
-    const result = await io.spawn({ commandLine: commandLine(args.command, chosenShell(args.shell)) }, { cwd, timeoutMs, signal });
+    // The shell is named: the model writes the commands of the shell it knows, and the
+    // terminal of the editor has its own default. Without the name the command went to
+    // the terminal as it was written, and the model read file after file after the
+    // errors of the shell.
+    const shell = chosenShell(args.shell) ?? io.shell ?? 'powershell';
+    const result = await io.spawn({ commandLine: commandLine(args.command, shell) }, { cwd, timeoutMs, signal });
     if (signal?.aborted) {
         throw abortError();
     }

@@ -220,14 +220,14 @@ export const CLIENT_TOOLS = Object.freeze([
     },
     {
         name: 'run_command',
-        description: 'Run a command in the terminal of the editor.',
+        description: 'Run a command in the terminal of the editor. The command is the command of the shell named below — write the syntax of that shell, not of another one. Without the name the shell of the terminal of the user answers, and the command may fail.',
         category: 'exec',
         parameters: {
             type: 'object',
             properties: {
                 command: { type: 'string', description: 'The line of the command.' },
                 cwd: { type: 'string', description: 'The working directory, relative to the root of the workspace.' },
-                shell: { type: 'string', description: 'The interpreter: powershell, pwsh, cmd, bash, sh or zsh.' },
+                shell: { type: 'string', description: 'The interpreter: powershell, pwsh, cmd, bash, sh or zsh. Null = the shell of the machine of the user.' },
                 timeout_seconds: { type: 'number', description: 'How long the command may run.' },
             },
             required: ['command'],

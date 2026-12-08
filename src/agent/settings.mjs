@@ -80,6 +80,7 @@ export function readAgentSettings(get) {
     const transportValue = get('vext.agent.transport');
     const agentValue = get('vext.agent.model');
     const historyValue = get('vext.agent.terminal.history');
+    const visibilityValue = get('vext.agent.terminal.visibility');
     const maxTurnsValue = get('vext.agent.maxTurns');
     // The budget of the turns of a run. Zero means the budget of the mode of the panel
     // (`ask` — 8, `plan` — 12, `code` and `auto` — 40, `chat` — 4); a bigger number is
@@ -114,6 +115,8 @@ export function readAgentSettings(get) {
         transport: transportValue === 'acp' ? 'acp' : 'bus',
         // The commands of the agent stay out of the history of the system.
         terminalHistory: historyValue === 'persist' ? 'persist' : 'suppress',
+        // The visibility of the terminal of the agent: `show`, `hide` or `close`.
+        terminalVisibility: ['show', 'hide', 'close'].includes(visibilityValue) ? visibilityValue : 'show',
         // The multiplier of the budget of the turns of the run.
         maxTurns,
     };

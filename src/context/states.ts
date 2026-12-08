@@ -63,7 +63,7 @@ async function proxyUndo() {
     };
     await vscode?.commands?.executeCommand?.('undo')?.catch?.(unflag);
     // @ts-ignore
-    const timer = queueMicrotask?.(()=>{
+    return queueMicrotask?.(()=>{
         if (!changeFlags.undo) { unflag?.(); }
         changeFlags.undo = false;
     });
@@ -78,7 +78,7 @@ async function proxyRedo() {
     };
     await vscode?.commands?.executeCommand?.('redo')?.catch?.(unflag);
     // @ts-ignore
-    const timer = queueMicrotask?.(()=>{
+    return queueMicrotask?.(()=>{
         if (!changeFlags.redo) { unflag?.(); }
         changeFlags.redo = false;
     });

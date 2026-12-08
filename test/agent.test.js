@@ -15,7 +15,7 @@ import { createEditorToolProvider } from '../src/agent/mcpproxy.mjs';
 import { mcpServerConfiguration } from '../src/agent/mcpconfig.mjs';
 import { modelNames, modelOptions, readModelCatalog } from '../src/agent/models.mjs';
 import { __agentTest } from '../src/agent/endpoint.mjs';
-import { createWorkspaceIo, executeProcessing, historyLine, historyPreamble, toolNames } from '../src/agent/processing.mjs';
+import { createWorkspaceIo, defaultShell, executeProcessing, historyLine, historyPreamble, toolNames } from '../src/agent/processing.mjs';
 import { __agentTest as protocolTest } from '../src/agent/protocol.mjs';
 import { budgetOfTurns, launchOutcome, readAgentSettings, serverCommands, shouldKillSpawnedPid, shouldReconnectAgent, spawnArgs, spawnEnv } from '../src/agent/settings.mjs';
 
@@ -2303,6 +2303,54 @@ suite('agent processing', () => {
             data: JSON.stringify({ type: 'run.ended', runId: 'r1', status: 'completed', exitCode: 0 }),
         });
         assert.deepStrictEqual(ended, ['r1'], 'the host must know that the run is over');
+    });
+
+    test('the shell of the commands is the default of the machine', () => {
+        // The model writes the commands of the shell it knows, and the terminal of the
+        // editor has its own default. So the shell is named — and the model is told
+        // which one it is.
+        const powerShell = {
+            workspace: {
+                getConfiguration: () => ({ get: (key, fallback) => (key === 'defaultProfile.windows' ? 'PowerShell' : fallback) }),
+            },
+        };
+        assert.strictEqual(defaultShell(powerShell), 'powershell');
+        const bash = {
+            workspace: {
+                getConfiguration: () => ({ get: (key, fallback) => (key === 'defaultProfile.windows' ? 'Git Bash' : fallback) }),
+            },
+        };
+        assert.strictEqual(defaultShell(bash), 'bash');
+        const cmd = {
+            workspace: {
+                getConfiguration: () => ({ get: (key, fallback) => (key === 'defaultProfile.windows' ? 'Command Prompt' : fallback) }),
+            },
+        };
+        assert.strictEqual(defaultShell(cmd), 'cmd');
+    });
+
+    test('the second reading of a file is answered from the memory', async () => {
+        // The model reads the same file again and again: the context of the run grows,
+        // and the model loses the thread of what it has seen.
+        const dir = temp();
+        try {
+            fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
+            const io = diskIo(dir);
+            io.readMemory = new Map();
+            const first = await executeProcessing({ name: 'read_file', args: { path: 'a.txt' } }, io);
+            assert.match(String(first?.output ?? ''), /hello/, 'the first reading returns the text');
+            const second = await executeProcessing({ name: 'read_file', args: { path: 'a.txt' } }, io);
+            assert.match(String(second?.output ?? ''), /уже прочитан/, 'the second reading is answered from the memory');
+            // The writing of the file makes the memory stale.
+            await executeProcessing({
+                name: 'write_file',
+                args: { path: 'a.txt', content: 'bye\n' },
+            }, io);
+            const third = await executeProcessing({ name: 'read_file', args: { path: 'a.txt' } }, io);
+            assert.match(String(third?.output ?? ''), /bye/, 'the reading after the writing returns the new text');
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
     });
 
     test('the commands of the agent stay out of the history of the system', async () => {

@@ -74,6 +74,20 @@ suite('The terminal of the agent in the real editor', () => {
         );
     });
 
+    test('the command runs in the shell of the machine', async function () {
+        this.timeout(60_000);
+        const io = createWorkspaceIo(vscode, folder);
+        // The shell of the commands is the default of the machine of the user: the model
+        // writes the commands of the shell it knows, and the terminal has its own.
+        assert.ok(io.shell, 'the shell of the commands must be known');
+        const result = await executeProcessing({
+            name: 'run_command',
+            args: { command: 'echo vext-shell-probe', shell: io.shell, cwd: null, timeout_seconds: 30, reason: 'the test' },
+        }, io);
+        assert.ok(!result?.error, `the command must not fail: ${result?.error}`);
+        assert.match(String(result?.output ?? ''), /vext-shell-probe/, 'the answer of the command must come back');
+    });
+
     test('the command runs in the folder of the workspace', async function () {
         this.timeout(60_000);
         const io = createWorkspaceIo(vscode, folder);
