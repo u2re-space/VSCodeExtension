@@ -555,7 +555,11 @@
                 "vext.agent.server": {
                     "type": "string",
                     "scope": "machine",
-                    "enum": ["auto", "ai-serve", "ai"],
+                    "enum": [
+                        "auto",
+                        "ai-serve",
+                        "ai"
+                    ],
                     "default": "auto",
                     "description": "The server to start: auto tries ai-serve (the package @u2ai/server) and then ai (the monolith)."
                 },
@@ -568,14 +572,22 @@
                 "vext.agent.approve": {
                     "type": "string",
                     "scope": "machine",
-                    "enum": ["ask", "read", "write", "all"],
+                    "enum": [
+                        "ask",
+                        "read",
+                        "write",
+                        "all"
+                    ],
                     "default": "ask",
                     "description": "Approval level sent with each agent start frame."
                 },
                 "vext.agent.terminal.history": {
                     "type": "string",
                     "scope": "machine",
-                    "enum": ["suppress", "persist"],
+                    "enum": [
+                        "suppress",
+                        "persist"
+                    ],
                     "enumDescriptions": [
                         "The commands of the agent stay out of the history of the system. The terminal of the agent is transient, the shell is taught to keep the lines that start with a space out of the history, and every command of the agent goes into the terminal with that space in front of it.",
                         "The commands of the agent are written into the history of the system as any other command."
@@ -586,7 +598,11 @@
                 "vext.agent.terminal.visibility": {
                     "type": "string",
                     "scope": "machine",
-                    "enum": ["show", "hide", "close"],
+                    "enum": [
+                        "show",
+                        "hide",
+                        "close"
+                    ],
                     "enumDescriptions": [
                         "The terminal of the agent is shown while the command runs.",
                         "The terminal of the agent stays in the background: the commands run, and the panel of the terminal stays clean.",
@@ -611,7 +627,10 @@
                 "vext.agent.transport": {
                     "type": "string",
                     "scope": "machine",
-                    "enum": ["bus", "acp"],
+                    "enum": [
+                        "bus",
+                        "acp"
+                    ],
                     "enumDescriptions": [
                         "The bus of the server (ai-serve): the editor holds the tools of the run, the commands run in the terminal of the editor, the unsaved buffers are visible to the agent.",
                         "The Agent Client Protocol: the agent is a child process of the editor, the sessions come back from the disk, the modes and the plan of the work are published by the server."
@@ -621,7 +640,12 @@
                 },
                 "vext.agent.panel.theme": {
                     "type": "string",
-                    "enum": ["native", "light", "dark", "oled"],
+                    "enum": [
+                        "native",
+                        "light",
+                        "dark",
+                        "oled"
+                    ],
                     "enumDescriptions": [
                         "Take the colours of the VSCode theme itself (--vscode-*).",
                         "Fixed light scheme.",
@@ -633,7 +657,11 @@
                 },
                 "vext.agent.panel.approval": {
                     "type": "string",
-                    "enum": ["ask", "write", "all"],
+                    "enum": [
+                        "ask",
+                        "write",
+                        "all"
+                    ],
                     "enumDescriptions": [
                         "The editor asks the user about every writing tool and every command it holds.",
                         "The commands go free; the writing tools still ask.",
@@ -909,8 +937,9 @@
         "@vscode/vsce": "^3.9.1",
         "esbuild": "^0.25.5",
         "eslint": "^9.25.1",
+        "katex": "^0.19.1",
         "marked": "^15.0.12",
-        "marked-katex-extension": "^5.1.5",
+        "marked-katex-extension": "^5.1.13",
         "mathml-to-latex": "^1.5.0",
         "npm-run-all": "^4.1.5",
         "rimraf": "^6.1.2",
