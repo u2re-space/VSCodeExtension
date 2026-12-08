@@ -692,6 +692,11 @@ export function panelMessageFromEvent(event) {
             ok: event.ok !== false,
             summary: String(summary),
             changes: Array.isArray(event.changes) ? event.changes : [],
+            // The output of the tool: what the model saw. Without it the panel shows
+            // only "ran the tool" — and the user cannot tell why the agent keeps
+            // asking the same thing.
+            output: typeof event.output === 'string' ? event.output : '',
+            error: typeof event.error === 'string' ? event.error : '',
         };
     }
     if (event.type === 'warning') {

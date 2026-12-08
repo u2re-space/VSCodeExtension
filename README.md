@@ -169,6 +169,34 @@ budget of the mode in the frame of the run (`maxTurns`) and the server takes it.
 The budget is a **budget of the turns**, not a budget of the time: a long command still
 runs as long as it needs, and the run still stops when the model is done.
 
+The setting `vext.agent.maxTurns` multiplies the budget of the mode: the work of a big
+project needs more turns than the budget of the house, and the user knows his project
+better than the house does.
+
+### The keys of the house and the server the extension starts
+
+The server that the extension starts is a **child of the editor**, and the keys of the
+house live in the environment of the machine: `ROUTERAI_API_KEY` names the key of the
+gateway, and the config of the house names it as the key of its backend:
+
+```json
+{ "backends": [{ "baseURL": "https://routerai.ru/api/v1", "env": "ROUTERAI_API_KEY" }] }
+```
+
+So the environment of the server is the environment of the machine — the base of it, not
+a replacement of it. The settings of the editor (`vext.agent.openaiBaseUrl` and
+`vext.agent.openaiApiKey`) are put into it, so the answer of the user wins over the
+environment.
+
+When the base of the environment was empty, the server found no key for the gateway of
+the house, took the next backend, and answered with `401` — and the model, which got
+nothing but errors, kept asking until the budget of the turns was gone.
+
+The token of the bus is the other half of it: the port of the setting may point at
+**another** server, and the token of the record belongs to the server of the record. So
+the token and the address come from the same place — or the server answers
+`Неверный токен.`
+
 ### The models and the attachments
 
 The panel shows two pickers — the model of the agent and the model of the completion —
@@ -281,6 +309,7 @@ The dialogs are bounded: the panel keeps the last thirty of them.
 | `vext.agent.openaiApiKey` | empty | `OPENAI_API_KEY` for a server this extension starts. |
 | `vext.agent.completion.enabled` | `true` | The ghost text of the completion. |
 | `vext.agent.completion.debounceMs` | `350` | The wait after the last edit before the request of the completion. |
+| `vext.agent.maxTurns` | `0` | The multiplier of the budget of the turns of a run. A turn is one question of the model to the API. The budget of the mode is the one of the house (`ask` — 8, `plan` — 12, `code` and `auto` — 40, `chat` — 4); this setting multiplies it, so the work of a big project gets more room. `0` leaves the budget of the mode as it is, `2` gives the work twice as many turns. |
 | `vext.agent.model` | empty | The model of the agent. Empty takes the model of the house (`model` in the config of the server). Any other name works — the server refuses the models it does not know. |
 | `vext.agent.completion.model` | `deepseek/deepseek-v4.1-flash` | The model of the ghost text. It is **separate** from the model of the agent: the completion is a small action, the agent does the work. Any name works — the server refuses the models it does not know. A group (`group:small`) or a family (`family:gemini`) lets the server pick the member that fits the work. |
 

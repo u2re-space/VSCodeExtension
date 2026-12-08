@@ -17,7 +17,7 @@ import { modelNames, modelOptions, readModelCatalog } from '../src/agent/models.
 import { __agentTest } from '../src/agent/endpoint.mjs';
 import { createWorkspaceIo, executeProcessing, historyLine, historyPreamble, toolNames } from '../src/agent/processing.mjs';
 import { __agentTest as protocolTest } from '../src/agent/protocol.mjs';
-import { launchOutcome, readAgentSettings, serverCommands, shouldKillSpawnedPid, shouldReconnectAgent, spawnArgs, spawnEnv } from '../src/agent/settings.mjs';
+import { budgetOfTurns, launchOutcome, readAgentSettings, serverCommands, shouldKillSpawnedPid, shouldReconnectAgent, spawnArgs, spawnEnv } from '../src/agent/settings.mjs';
 
 const {
     agentHome, serveHome, homeDirectories, parseServeRecord, pidAlive, loadServeRecord,
@@ -116,6 +116,43 @@ suite('agent endpoint', () => {
         assert.strictEqual(got.url, 'ws://127.0.0.1:8765');
         assert.strictEqual(got.token, 'file-token');
         assert.strictEqual(got.completeWs, 'ws://127.0.0.1:8765/v1/complete?token=file-token');
+    });
+
+    test('the token of the setting goes with the port of the setting', () => {
+        // The port of the setting points at **another** server: the token of the record
+        // belongs to the server of the record. So the token of the setting must go with
+        // the port of the setting — or the server answers `Неверный токен.`
+        const got = resolveEndpoint({
+            record: live,
+            settings: { port: 8765, token: 'token-of-the-setting' },
+            ownPid: null,
+            alive: true,
+        });
+        assert.strictEqual(got.url, 'ws://127.0.0.1:8765');
+        assert.strictEqual(got.token, 'token-of-the-setting');
+        assert.strictEqual(got.completeWs, 'ws://127.0.0.1:8765/v1/complete?token=token-of-the-setting');
+        // The routes of the record must not keep the port of the record: they are the
+        // routes of the server of the port.
+        assert.strictEqual(got.complete, 'http://127.0.0.1:8765/v1/complete');
+        assert.strictEqual(got.httpURL, 'http://127.0.0.1:8765');
+        // The port of the setting and the port of the record are the same: the token of
+        // the setting still wins — the user named it for this server.
+        const same = resolveEndpoint({
+            record: live,
+            settings: { port: 1111, token: 'other' },
+            ownPid: null,
+            alive: true,
+        });
+        assert.strictEqual(same.url, 'ws://127.0.0.1:1111');
+        assert.strictEqual(same.token, 'other');
+        // The server this extension started knows its own token: the record is the truth.
+        const owned = resolveEndpoint({
+            record: live,
+            settings: { port: 8765, token: 'other' },
+            ownPid: live.pid,
+            alive: true,
+        });
+        assert.strictEqual(owned.token, 'file-token');
     });
 
     test('replaces the token unless this extension owns the pid', () => {
@@ -1466,6 +1503,42 @@ suite('agent settings', () => {
         assert.strictEqual(env.PATH, 'C:\\bin');
         const untouched = spawnEnv({ PATH: 'C:\\bin' }, { ...settings, openaiBaseUrl: '', openaiApiKey: '' });
         assert.strictEqual(untouched.OPENAI_API_KEY, undefined);
+    });
+
+    test('the budget of the turns is multiplied by the setting', () => {
+        // The budget of the mode is the one of the house; the setting multiplies it.
+        assert.strictEqual(budgetOfTurns(40, 0), 40, 'the setting of zero leaves the budget');
+        assert.strictEqual(budgetOfTurns(40, 1), 40);
+        assert.strictEqual(budgetOfTurns(40, 2), 80);
+        assert.strictEqual(budgetOfTurns(40, 4), 160);
+        // The ceiling of the server: `AI_SERVE_MAX_TURNS` is 200.
+        assert.strictEqual(budgetOfTurns(40, 10), 200);
+        // The budget of the mode is the floor: the budget never goes below it.
+        assert.strictEqual(budgetOfTurns(8, 1), 8);
+        // A broken budget is no budget.
+        assert.strictEqual(budgetOfTurns(0, 2), undefined);
+        assert.strictEqual(budgetOfTurns(-1, 2), undefined);
+        assert.strictEqual(budgetOfTurns('40', 2), undefined);
+        assert.strictEqual(budgetOfTurns(undefined, 2), undefined);
+    });
+
+    test('the server keeps the keys of the machine', () => {
+        // The keys of the house live in the environment of the machine, and the config
+        // of the house names them (`{"env": "ROUTERAI_API_KEY"}`). The server is a child
+        // of the editor, so it must see them — an empty base took them away, and the
+        // server answered with `401`.
+        const machine = { PATH: 'C:\\bin', ROUTERAI_API_KEY: 'key-of-the-house' };
+        const env = spawnEnv(machine, { openaiBaseUrl: '', openaiApiKey: '' });
+        assert.strictEqual(env.ROUTERAI_API_KEY, 'key-of-the-house');
+        assert.strictEqual(env.PATH, 'C:\\bin');
+        // The settings of the editor win over the environment of the machine.
+        const overridden = spawnEnv(machine, { openaiBaseUrl: 'https://example.test/v1', openaiApiKey: 'secret' });
+        assert.strictEqual(overridden.OPENAI_BASE_URL, 'https://example.test/v1');
+        assert.strictEqual(overridden.OPENAI_API_KEY, 'secret');
+        // The key of the house is still there: the server may have several backends.
+        assert.strictEqual(overridden.ROUTERAI_API_KEY, 'key-of-the-house');
+        // An environment without a base is an environment without keys.
+        assert.deepStrictEqual(spawnEnv(undefined, { openaiBaseUrl: '', openaiApiKey: '' }), {});
     });
 
     test('an empty completion model falls back to the model of the server', () => {

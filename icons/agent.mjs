@@ -263,6 +263,15 @@ const toolDone = (payload) => {
     if (summary) {
         summary.textContent = payload.summary || (payload.ok ? 'готово' : 'ошибка');
     }
+    // The output of the tool: what the model saw. It is what tells the user **why**
+    // the agent asks the same thing again — the summary alone is only a label.
+    const output = String(payload.output ?? '');
+    if (output.trim()) {
+        const box = document.createElement('pre');
+        box.className = 'agent-tool-output';
+        box.textContent = output.length > 4000 ? `${output.slice(0, 4000)}\n…` : output;
+        card.appendChild(box);
+    }
     const changes = Array.isArray(payload.changes) ? payload.changes : [];
     if (changes.length) {
         const box = document.createElement('div');

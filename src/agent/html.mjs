@@ -59,6 +59,10 @@ const toolGlyph = (name) => TOOL_GLYPH[String(name ?? '')] ?? 'sparkle';
  *
  * The budget is the one of the modes of the Agent Client Protocol of the server
  * (`SERVER_MODES` of `acp/profile-server.js`), so the two transports agree.
+ *
+ * The budget of the work is **multiplied** by the setting `vext.agent.maxTurns` — the
+ * budget is the number of turns of the house, and the work of a big project needs more
+ * of them. The setting of `0` leaves the budget of the mode as it is.
  */
 const MODES = [
     { id: 'ask', title: 'Спросить', glyph: 'chat-circle', command: 'ask', maxTurns: 8 },

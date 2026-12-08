@@ -583,6 +583,14 @@
                     "default": "suppress",
                     "description": "Whether the commands of the agent are written into the history of the terminal of the system."
                 },
+                "vext.agent.maxTurns": {
+                    "type": "integer",
+                    "scope": "window",
+                    "minimum": 0,
+                    "maximum": 10,
+                    "default": 0,
+                    "markdownDescription": "The multiplier of the budget of the turns of a run. A turn is one question of the model to the API. The budget of the mode is the one of the house (`ask` — 8, `plan` — 12, `code` and `auto` — 40, `chat` — 4); this setting multiplies it, so the work of a big project gets more room. `0` leaves the budget of the mode as it is, `2` gives the work of the project twice as many turns."
+                },
                 "vext.agent.model": {
                     "type": "string",
                     "default": "",

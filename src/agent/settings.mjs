@@ -80,6 +80,12 @@ export function readAgentSettings(get) {
     const transportValue = get('vext.agent.transport');
     const agentValue = get('vext.agent.model');
     const historyValue = get('vext.agent.terminal.history');
+    const maxTurnsValue = get('vext.agent.maxTurns');
+    // The multiplier of the budget of the turns. Zero leaves the budget of the mode as
+    // it is; a bigger number gives the work of the project more room.
+    const maxTurns = Number.isInteger(maxTurnsValue) && maxTurnsValue >= 0 && maxTurnsValue <= 10
+        ? maxTurnsValue
+        : 0;
     // The model of the agent: empty means the model of the house — the server picks it,
     // and the panel may name another one for a run.
     const model = typeof agentValue === 'string' && agentValue.trim() ? agentValue.trim() : '';
@@ -107,6 +113,8 @@ export function readAgentSettings(get) {
         transport: transportValue === 'acp' ? 'acp' : 'bus',
         // The commands of the agent stay out of the history of the system.
         terminalHistory: historyValue === 'persist' ? 'persist' : 'suppress',
+        // The multiplier of the budget of the turns of the run.
+        maxTurns,
     };
 }
 
@@ -166,8 +174,55 @@ export function launchOutcome({ cancelled, spawnError, found }) {
     return 'adopt';
 }
 
+/**
+ * The budget of the turns of a run.
+ *
+ * A turn is one question of the model to the API. The budget of the mode is the one of
+ * the house (`SERVER_MODES` of the server), and the setting multiplies it: the work of
+ * a big project needs more turns than the budget of the mode — the model reads a file,
+ * writes another, runs the tests and reads the log of them.
+ *
+ * The setting of `0` leaves the budget of the mode as it is. The budget never goes
+ * below the budget of the mode, and never goes above the ceiling of the server (200
+ * turns — `AI_SERVE_MAX_TURNS`).
+ *
+ * @param {unknown} turns the budget of the mode
+ * @param {unknown} multiplier the setting of the user
+ * @returns {number|undefined} the budget of the run, or undefined when there is none
+ */
+export function budgetOfTurns(turns, multiplier) {
+    if (!Number.isSafeInteger(turns) || turns <= 0) {
+        return undefined;
+    }
+    const factor = Number.isSafeInteger(multiplier) && multiplier > 0 ? multiplier : 1;
+    const budget = turns * factor;
+    return Math.min(200, Math.max(turns, budget));
+}
+
+/**
+ * The environment of the server the extension starts.
+ *
+ * The server is a **child of the editor**, and the keys of the house live in the
+ * environment of the machine: `ROUTERAI_API_KEY` names the key of the gateway of the
+ * house, and the config of the house names it as the key of its backend
+ * (`{"baseURL": "https://routerai.ru/api/v1", "env": "ROUTERAI_API_KEY"}`).
+ *
+ * So the environment of the server is the environment of the machine — the base of it,
+ * not a replacement of it. An empty base took the keys away: the server found no key
+ * for the gateway of the house, took the next backend, and answered with `401` — and
+ * the model, which got nothing but errors, kept asking until the budget of the turns
+ * was gone.
+ *
+ * The settings of the editor win over the environment: `vext.agent.openaiBaseUrl` and
+ * `vext.agent.openaiApiKey` are the answer of the user, and they are put into the
+ * environment of the server.
+ *
+ * @param {object} baseEnv the environment of the machine
+ * @param {object} settings
+ * @returns {object}
+ */
 export function spawnEnv(baseEnv, settings) {
-    const env = { ...baseEnv };
+    const env = { ...(baseEnv ?? {}) };
     if (settings.openaiBaseUrl) {
         env.OPENAI_BASE_URL = settings.openaiBaseUrl;
     }

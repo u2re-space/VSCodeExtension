@@ -186,9 +186,18 @@ export function resolveEndpoint({ record, settings, ownPid = null, alive = false
     const tokenSetting = typeof settings?.token === 'string' ? settings.token : '';
     const recordOk = Boolean(alive && record && typeof record.url === 'string' && typeof record.token === 'string');
     if (recordOk) {
-        const url = port > 0 ? withPort(record.url, port) : record.url.replace(/\/$/, '');
         const owned = ownPid !== null && ownPid !== undefined && ownPid === record.pid;
+        // The port of the setting may point at **another** server: the token of the
+        // record belongs to the server of the record, and the server on the port of the
+        // setting has a key of its own. So the token and the address must come from the
+        // same place — or the server answers `Неверный токен.`
+        //
+        // The rule is simple: the token of the setting wins, unless the server is the
+        // one this extension started — then the record knows the truth.
         const token = !owned && tokenSetting ? tokenSetting : record.token;
+        // The parts of the server follow the port: they are the routes of the server of
+        // that port.
+        const url = port > 0 ? withPort(record.url, port) : record.url.replace(/\/$/, '');
         return withParts({ url, token, record, port });
     }
     if (port > 0 && tokenSetting) {

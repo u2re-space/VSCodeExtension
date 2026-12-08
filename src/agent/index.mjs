@@ -11,7 +11,7 @@ import { createWorkspaceIo, executeProcessing } from './processing.mjs';
 import { createStore } from './store.mjs';
 import { agentHome, homeDirectories, loadFirstServeRecord, pidAlive, resolveEndpoint } from './endpoint.mjs';
 import { AgentViewProvider } from './panel.mjs';
-import { launchOutcome, readAgentSettings, serverCommands, shouldKillSpawnedPid, shouldReconnectAgent, spawnArgs, spawnEnv } from './settings.mjs';
+import { budgetOfTurns, launchOutcome, readAgentSettings, serverCommands, shouldKillSpawnedPid, shouldReconnectAgent, spawnArgs, spawnEnv } from './settings.mjs';
 import { TOOL_CATEGORIES } from './protocol.mjs';
 
 /**
@@ -719,7 +719,10 @@ export async function agent(context) {
                 }
             }
             if (lock && !spawnError && !cancelled()) {
-                const env = spawnEnv({}, settings);
+                // The environment of the server is the environment of the machine: the
+                // keys of the house live in it, and the server names them in its config.
+                // An empty base took them away — and the server answered with `401`.
+                const env = spawnEnv(process.env, settings);
                 const options = Object.keys(env).length > 0 ? { env } : undefined;
                 for (const command of candidates) {
                     if (cancelled()) {
@@ -1112,10 +1115,9 @@ export async function agent(context) {
                     attachments: Array.isArray(message.attachments) ? message.attachments : [],
                     // The budget of the turns of the run: the mode of the panel knows
                     // how much the work needs, and the server has one budget for
-                    // every run.
-                    maxTurns: Number.isSafeInteger(message.maxTurns) && message.maxTurns > 0
-                        ? message.maxTurns
-                        : undefined,
+                    // every run. The setting multiplies it: the work of a big project
+                    // needs more turns than the budget of the mode.
+                    maxTurns: budgetOfTurns(message.maxTurns, settingsOf().maxTurns),
                 });
                 if (result && typeof result.then === 'function') {
                     reportSubmit(await result);
