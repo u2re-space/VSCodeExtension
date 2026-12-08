@@ -81,9 +81,10 @@ export function readAgentSettings(get) {
     const agentValue = get('vext.agent.model');
     const historyValue = get('vext.agent.terminal.history');
     const maxTurnsValue = get('vext.agent.maxTurns');
-    // The multiplier of the budget of the turns. Zero leaves the budget of the mode as
-    // it is; a bigger number gives the work of the project more room.
-    const maxTurns = Number.isInteger(maxTurnsValue) && maxTurnsValue >= 0 && maxTurnsValue <= 10
+    // The budget of the turns of a run. Zero means the budget of the mode of the panel
+    // (`ask` — 8, `plan` — 12, `code` and `auto` — 40, `chat` — 4); a bigger number is
+    // the budget itself — the work of a big project needs more turns.
+    const maxTurns = Number.isInteger(maxTurnsValue) && maxTurnsValue >= 0 && maxTurnsValue <= 200
         ? maxTurnsValue
         : 0;
     // The model of the agent: empty means the model of the house — the server picks it,
@@ -178,25 +179,29 @@ export function launchOutcome({ cancelled, spawnError, found }) {
  * The budget of the turns of a run.
  *
  * A turn is one question of the model to the API. The budget of the mode is the one of
- * the house (`SERVER_MODES` of the server), and the setting multiplies it: the work of
- * a big project needs more turns than the budget of the mode — the model reads a file,
- * writes another, runs the tests and reads the log of them.
+ * the house (`SERVER_MODES` of the server): a question needs a few of them, and the work
+ * of a project needs many — the model reads a file, writes another, runs the tests and
+ * reads the log of them.
  *
- * The setting of `0` leaves the budget of the mode as it is. The budget never goes
- * below the budget of the mode, and never goes above the ceiling of the server (200
- * turns — `AI_SERVE_MAX_TURNS`).
+ * The setting `vext.agent.maxTurns` is the budget **itself**, not a multiplier: the user
+ * knows his project better than the house does. The setting of `0` leaves the budget of
+ * the mode as it is. The budget never goes below the budget of the mode, and never goes
+ * above the ceiling of the server (200 turns — `AI_SERVE_MAX_TURNS`).
  *
  * @param {unknown} turns the budget of the mode
- * @param {unknown} multiplier the setting of the user
+ * @param {unknown} setting the setting of the user
  * @returns {number|undefined} the budget of the run, or undefined when there is none
  */
-export function budgetOfTurns(turns, multiplier) {
+export function budgetOfTurns(turns, setting) {
     if (!Number.isSafeInteger(turns) || turns <= 0) {
         return undefined;
     }
-    const factor = Number.isSafeInteger(multiplier) && multiplier > 0 ? multiplier : 1;
-    const budget = turns * factor;
-    return Math.min(200, Math.max(turns, budget));
+    // The setting of the user is the budget — but only when it is bigger than the
+    // budget of the mode: a smaller one would cut the work short.
+    if (!Number.isSafeInteger(setting) || setting <= 0) {
+        return turns;
+    }
+    return Math.min(200, Math.max(turns, setting));
 }
 
 /**

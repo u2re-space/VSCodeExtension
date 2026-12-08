@@ -31,8 +31,14 @@ const toolCategory = (name) => TOOL_CATEGORIES[String(name ?? '')] ?? 'other';
  * The card of the panel is only visible when the panel is open. So a question that
  * nobody answers must end by itself — or the run waits forever, and the user sees a
  * run that "does nothing".
+ *
+ * The deadline is **shorter** than the wait of the server for the holder of a tool
+ * (`TOOL_REQUEST_TIMEOUT_MS`, 120 seconds): the answer of the editor must reach the
+ * server while the server still knows the id of the request. An answer that comes too
+ * late is refused by the server — "The requestId is unknown." — and the run goes on
+ * with a tool that failed.
  */
-const RIGHTS_TIMEOUT_MS = 120_000;
+const RIGHTS_TIMEOUT_MS = 90_000;
 
 /**
  * The line of the question of the rights: what the tool is about to do.

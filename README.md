@@ -169,9 +169,23 @@ budget of the mode in the frame of the run (`maxTurns`) and the server takes it.
 The budget is a **budget of the turns**, not a budget of the time: a long command still
 runs as long as it needs, and the run still stops when the model is done.
 
-The setting `vext.agent.maxTurns` multiplies the budget of the mode: the work of a big
-project needs more turns than the budget of the house, and the user knows his project
-better than the house does.
+The setting `vext.agent.maxTurns` is the budget of the turns itself: the user knows his
+project better than the house does. The setting of `0` leaves the budget of the mode as
+it is, and `120` gives the work of the project a hundred and twenty turns (the ceiling
+of the server is 200).
+
+### The question of the rights
+
+The server of the 0.3.0 trusts the holder of a tool: it asks the user only when the
+**server** runs the tool itself. So the editor asks — and the card of the panel waits
+for the answer.
+
+The card is only visible when the panel is open, so the question has a **deadline** (90
+seconds) and the question goes to the editor as well: the user gets a notification with
+the buttons of it. The deadline is shorter than the wait of the server for the holder of
+a tool (120 seconds), so the answer of the editor always reaches the server while the
+server still knows the id of the request — an answer that comes too late is refused
+("The requestId is unknown."), and the run goes on with a tool that failed.
 
 ### The keys of the house and the server the extension starts
 
@@ -309,7 +323,7 @@ The dialogs are bounded: the panel keeps the last thirty of them.
 | `vext.agent.openaiApiKey` | empty | `OPENAI_API_KEY` for a server this extension starts. |
 | `vext.agent.completion.enabled` | `true` | The ghost text of the completion. |
 | `vext.agent.completion.debounceMs` | `350` | The wait after the last edit before the request of the completion. |
-| `vext.agent.maxTurns` | `0` | The multiplier of the budget of the turns of a run. A turn is one question of the model to the API. The budget of the mode is the one of the house (`ask` — 8, `plan` — 12, `code` and `auto` — 40, `chat` — 4); this setting multiplies it, so the work of a big project gets more room. `0` leaves the budget of the mode as it is, `2` gives the work twice as many turns. |
+| `vext.agent.maxTurns` | `0` | The budget of the turns of a run. A turn is one question of the model to the API. The budget of the mode is the one of the house (`ask` — 8, `plan` — 12, `code` and `auto` — 40, `chat` — 4); this setting replaces it, so the work of a big project gets more room. `0` leaves the budget of the mode as it is, `120` gives the work a hundred and twenty turns. The ceiling of the server is 200. |
 | `vext.agent.model` | empty | The model of the agent. Empty takes the model of the house (`model` in the config of the server). Any other name works — the server refuses the models it does not know. |
 | `vext.agent.completion.model` | `deepseek/deepseek-v4.1-flash` | The model of the ghost text. It is **separate** from the model of the agent: the completion is a small action, the agent does the work. Any name works — the server refuses the models it does not know. A group (`group:small`) or a family (`family:gemini`) lets the server pick the member that fits the work. |
 

@@ -1505,21 +1505,23 @@ suite('agent settings', () => {
         assert.strictEqual(untouched.OPENAI_API_KEY, undefined);
     });
 
-    test('the budget of the turns is multiplied by the setting', () => {
-        // The budget of the mode is the one of the house; the setting multiplies it.
+    test('the budget of the turns is the setting of the user', () => {
+        // The setting of the user **is** the budget — not a multiplier. The user knows
+        // his project better than the house does.
         assert.strictEqual(budgetOfTurns(40, 0), 40, 'the setting of zero leaves the budget');
-        assert.strictEqual(budgetOfTurns(40, 1), 40);
-        assert.strictEqual(budgetOfTurns(40, 2), 80);
-        assert.strictEqual(budgetOfTurns(40, 4), 160);
+        assert.strictEqual(budgetOfTurns(40, 120), 120, 'the setting of 120 gives 120 turns');
+        assert.strictEqual(budgetOfTurns(40, 200), 200);
         // The ceiling of the server: `AI_SERVE_MAX_TURNS` is 200.
-        assert.strictEqual(budgetOfTurns(40, 10), 200);
-        // The budget of the mode is the floor: the budget never goes below it.
+        assert.strictEqual(budgetOfTurns(40, 500), 200);
+        // The budget of the mode is the floor: a smaller setting would cut the work
+        // short.
+        assert.strictEqual(budgetOfTurns(40, 10), 40);
         assert.strictEqual(budgetOfTurns(8, 1), 8);
         // A broken budget is no budget.
-        assert.strictEqual(budgetOfTurns(0, 2), undefined);
-        assert.strictEqual(budgetOfTurns(-1, 2), undefined);
-        assert.strictEqual(budgetOfTurns('40', 2), undefined);
-        assert.strictEqual(budgetOfTurns(undefined, 2), undefined);
+        assert.strictEqual(budgetOfTurns(0, 120), undefined);
+        assert.strictEqual(budgetOfTurns(-1, 120), undefined);
+        assert.strictEqual(budgetOfTurns('40', 120), undefined);
+        assert.strictEqual(budgetOfTurns(undefined, 120), undefined);
     });
 
     test('the server keeps the keys of the machine', () => {

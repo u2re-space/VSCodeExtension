@@ -587,9 +587,9 @@
                     "type": "integer",
                     "scope": "window",
                     "minimum": 0,
-                    "maximum": 120,
+                    "maximum": 200,
                     "default": 0,
-                    "markdownDescription": "The multiplier of the budget of the turns of a run. A turn is one question of the model to the API. The budget of the mode is the one of the house (`ask` — 8, `plan` — 12, `code` and `auto` — 40, `chat` — 4); this setting multiplies it, so the work of a big project gets more room. `0` leaves the budget of the mode as it is, `2` gives the work of the project twice as many turns."
+                    "markdownDescription": "The budget of the turns of a run. A turn is one question of the model to the API. The budget of the mode is the one of the house (`ask` — 8, `plan` — 12, `code` and `auto` — 40, `chat` — 4); this setting replaces it, so the work of a big project gets more room. `0` leaves the budget of the mode as it is, `120` gives the work of the project a hundred and twenty turns. The ceiling of the server is 200."
                 },
                 "vext.agent.model": {
                     "type": "string",
