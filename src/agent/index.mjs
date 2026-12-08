@@ -483,6 +483,16 @@ export async function agent(context) {
             return await gate.request({ name, category, preview });
         },
         onMessage: (message) => post(message),
+        // The run is over: the questions of the rights that nobody answered are over
+        // too. A question that lives after the run ends answers a request the server
+        // has already forgotten — "The requestId is unknown." — and the run goes on
+        // with a tool that failed.
+        onRunEnded: () => {
+            for (const [requestId, waiter] of [...rightsWaiters.entries()]) {
+                rightsWaiters.delete(requestId);
+                waiter('no');
+            }
+        },
         onStatus: (message) => {
             const detail = message.detail || (message.state === 'ready' ? endpoint?.url : message.state);
             post({ ...message, detail: message.detail || detail });

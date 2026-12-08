@@ -15,7 +15,7 @@ import {
 
 export function createBus({ WebSocketImpl, schedule = (cb)=>{
     return queueMicrotask?.(cb);
-}, clearSchedule = clearTimeout, onMessage, onStatus, onToolRequest = null, onApproval = null }) {
+}, clearSchedule = clearTimeout, onMessage, onStatus, onToolRequest = null, onApproval = null, onRunEnded = null }) {
     let socket = null;
     let endpoint = null;
     let generation = 0;
@@ -332,6 +332,9 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
                     phase = 'idle';
                     submitted = null;
                 }
+                // The questions of the rights of the run are over: the server has
+                // forgotten the ids of them.
+                onRunEnded?.(frame.runId);
             }
             if (frame.type === 'tool.request') {
                 void answerTool(frame);

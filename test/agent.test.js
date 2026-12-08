@@ -2271,6 +2271,40 @@ suite('agent processing', () => {
         }
     });
 
+    test('the questions of the rights die with the run', async () => {
+        // The run is over: the server has forgotten the ids of the requests. A question
+        // that lives after the run ends answers a request the server does not know —
+        // "The requestId is unknown." — and the run goes on with a tool that failed.
+        const ended = [];
+        let made = null;
+        const bus = createBus({
+            WebSocketImpl: class {
+                constructor() {
+                    this.readyState = 1;
+                    this.onopen = null;
+                    this.onmessage = null;
+                    this.onclose = null;
+                    made = this;
+                }
+
+                send() { }
+
+                close() { }
+            },
+            onMessage: () => { },
+            onStatus: () => { },
+            onRunEnded: (runId) => ended.push(runId),
+        });
+        bus.connect({ url: 'ws://127.0.0.1:1', token: 't' });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        assert.ok(made, 'the bus must make a socket');
+        assert.strictEqual(typeof made.onmessage, 'function', 'the bus must listen to the socket');
+        made.onmessage({
+            data: JSON.stringify({ type: 'run.ended', runId: 'r1', status: 'completed', exitCode: 0 }),
+        });
+        assert.deepStrictEqual(ended, ['r1'], 'the host must know that the run is over');
+    });
+
     test('the commands of the agent stay out of the history of the system', async () => {
         // The command of the agent goes into the terminal with a **space** in front of
         // it, and the shell is taught to keep the lines that start with a space out of

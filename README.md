@@ -187,6 +187,15 @@ a tool (120 seconds), so the answer of the editor always reaches the server whil
 server still knows the id of the request — an answer that comes too late is refused
 ("The requestId is unknown."), and the run goes on with a tool that failed.
 
+The questions die with the run: when the run is over, the server has forgotten the ids of
+its requests, and a question that lives on would answer a request that is not there.
+
+### The terminal of the agent
+
+The commands of the agent run in the terminal of the editor, and the terminal is
+**shown**: a terminal that runs in the background without appearing in the panel looks
+like a terminal that does nothing at all.
+
 ### The keys of the house and the server the extension starts
 
 The server that the extension starts is a **child of the editor**, and the keys of the

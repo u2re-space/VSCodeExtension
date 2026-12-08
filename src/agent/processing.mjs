@@ -609,6 +609,14 @@ async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal, supp
         });
         terminals.set(key, terminal);
     }
+    // The terminal is **shown**: the commands of the agent are the work of the user, and
+    // a terminal that runs in the background without appearing in the panel looks like
+    // a terminal that does nothing at all.
+    try {
+        terminal.show?.(true);
+    } catch {
+        /* the window is closed */
+    }
     let integration;
     try {
         integration = await waitForShell(vscode, terminal, signal);
