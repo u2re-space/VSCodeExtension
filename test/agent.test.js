@@ -2331,23 +2331,97 @@ suite('agent processing', () => {
 
     test('the second reading of a file is answered from the memory', async () => {
         // The model reads the same file again and again: the context of the run grows,
-        // and the model loses the thread of what it has seen.
+        // and the model loses the thread of what it has seen. So the memory holds the
+        // **content** of the file — and the second reading returns it, without the disk.
         const dir = temp();
         try {
             fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
             const io = diskIo(dir);
             io.readMemory = new Map();
+            io.note = (rel) => (io.readMemory.has(rel) ? 'ram' : 'disk');
             const first = await executeProcessing({ name: 'read_file', args: { path: 'a.txt' } }, io);
             assert.match(String(first?.output ?? ''), /hello/, 'the first reading returns the text');
+            // The file is on the disk — and the memory may hold it.
+            assert.strictEqual(io.readMemory.has('a.txt'), true, 'the file goes into the memory');
+            assert.strictEqual(io.note('a.txt'), 'ram', 'the note of the file is the memory');
+            // The file is gone from the disk: the reading is answered from the memory.
+            fs.rmSync(path.join(dir, 'a.txt'));
             const second = await executeProcessing({ name: 'read_file', args: { path: 'a.txt' } }, io);
-            assert.match(String(second?.output ?? ''), /уже прочитан/, 'the second reading is answered from the memory');
+            assert.match(String(second?.output ?? ''), /hello/, 'the second reading comes from the memory');
             // The writing of the file makes the memory stale.
+            fs.writeFileSync(path.join(dir, 'a.txt'), 'bye\n');
             await executeProcessing({
                 name: 'write_file',
                 args: { path: 'a.txt', content: 'bye\n' },
             }, io);
             const third = await executeProcessing({ name: 'read_file', args: { path: 'a.txt' } }, io);
             assert.match(String(third?.output ?? ''), /bye/, 'the reading after the writing returns the new text');
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('the preload puts the code of the project into the memory', async () => {
+        // The file system of the run is flat: the memory first, the disk after. The
+        // manifests of the project and its source go into the memory before the run, and
+        // the noisy folders are walked past.
+        const dir = temp();
+        try {
+            fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+            fs.mkdirSync(path.join(dir, 'node_modules'), { recursive: true });
+            fs.writeFileSync(path.join(dir, 'package.json'), '{ "name": "demo" }\n');
+            fs.writeFileSync(path.join(dir, 'src', 'a.ts'), 'const a = 1;\n');
+            fs.writeFileSync(path.join(dir, 'node_modules', 'big.js'), 'x'.repeat(4096));
+            const io = createWorkspaceIo({
+                Uri: {
+                    file: (p) => ({ fsPath: p, scheme: 'file', path: String(p).replace(/\\/g, '/') }),
+                    joinPath: (base, ...parts) => ({
+                        fsPath: path.join(base.fsPath, ...parts),
+                        scheme: base.scheme,
+                        path: path.join(base.fsPath, ...parts).replace(/\\/g, '/'),
+                    }),
+                },
+                workspace: {
+                    workspaceFolders: [{ uri: { fsPath: dir, scheme: 'file' } }],
+                    textDocuments: [],
+                    fs: {
+                        async stat(uri) {
+                            const st = fs.statSync(uri.fsPath);
+                            return { type: st.isDirectory() ? 2 : 1, size: st.size, ctime: 0, mtime: 0 };
+                        },
+                        async readDirectory(uri) {
+                            return fs.readdirSync(uri.fsPath, { withFileTypes: true })
+                                .map((entry) => {
+                                    let type = 0;
+                                    try {
+                                        const st = fs.lstatSync(path.join(uri.fsPath, entry.name));
+                                        type = st.isSymbolicLink() ? 64 : (st.isDirectory() ? 2 : 1);
+                                    } catch {
+                                        type = 0;
+                                    }
+                                    return [entry.name, type];
+                                });
+                        },
+                        async readFile(uri) {
+                            return fs.readFileSync(uri.fsPath);
+                        },
+                    },
+                },
+            }, dir);
+            const card = await io.preload();
+            assert.ok(card.files >= 2, `the files of the project go into the memory: ${card.files}`);
+            assert.ok(card.bytes > 0, 'the memory holds the bytes of the files');
+            // The note of a path: the memory or the disk.
+            assert.strictEqual(io.note('package.json'), 'ram');
+            assert.strictEqual(io.note('src/a.ts'), 'ram');
+            assert.strictEqual(io.note('never-read.js'), 'disk');
+            // The noisy folders are not the code of the project.
+            assert.strictEqual(io.note('node_modules/big.js'), 'disk');
+            // The file of the memory is answered from it.
+            fs.rmSync(path.join(dir, 'package.json'));
+            const read = await executeProcessing({ name: 'read_file', args: { path: 'package.json' } }, io);
+            assert.ok(!read?.error, `the reading must not fail: ${read?.error}`);
+            assert.match(String(read?.output ?? ''), /name/, 'the file of the memory is answered from it');
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }

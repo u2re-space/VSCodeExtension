@@ -16,6 +16,20 @@ const SEARCH_FILE_LIMIT = 1024 * 1024;
 const LIST_LIMIT = 400;
 const SEARCH_LIMIT = 60;
 const OUTPUT_LIMIT = 64 * 1024;
+/**
+ * The budget of the memory of the run: the code of the project goes into it before the
+ * run, and the rest of the project stays on the disk.
+ */
+const PRELOAD_LIMIT = 64 * 1024 * 1024;
+/** The number of the files the preload may take. */
+const PRELOAD_FILES = 20_000;
+/** The depth of the walk of the preload. */
+const PRELOAD_DEPTH = 10;
+/**
+ * The folders that are not the code of the project: the build of it, the dependencies
+ * of it, the cache of it. The preload walks past them.
+ */
+const PRELOAD_SKIP = /^(?:\.git|\.hg|\.svn|node_modules|dist|build|coverage|out|\.next|\.nuxt|\.cache|\.turbo|\.venv|venv|__pycache__|target|\.ai-agent|\.ai-serve|\.backup|vendor)$/i;
 const COMMAND_TIMEOUT = 180_000;
 /** How long the shell of the terminal may take to become ready. */
 const SHELL_WAIT = 15_000;
@@ -308,7 +322,10 @@ function locate(vscode, root, abs) {
 }
 
 function missingFile(error) {
-    return error?.code === 'FileNotFound' || error?.code === 'EntryNotFound' || error?.name === 'EntryNotFound';
+    return error?.code === 'FileNotFound'
+        || error?.code === 'EntryNotFound'
+        || error?.code === 'ENOENT'
+        || error?.name === 'EntryNotFound';
 }
 
 function describeType(type) {
@@ -745,8 +762,129 @@ export function createWorkspaceIo(vscode, root) {
          * The model reads the same file again and again — the context of the run grows,
          * and the model loses the thread of what it has seen. So the editor remembers
          * the files, and the second reading of one is answered from the memory.
+         *
+         * The memory is the **flat file system** of the house: the memory first, the
+         * disk after. The files of the project are read into it before the run, and
+         * every path carries a note — 'ram' or 'disk' — so the user sees where the code
+         * of the project lies.
          */
         readMemory: new Map(),
+        /**
+         * The note of a path: 'ram' or 'disk'.
+         *
+         * @param {string} rel
+         * @returns {'ram'|'disk'}
+         */
+        note(rel) {
+            return this.readMemory.has(rel) ? 'ram' : 'disk';
+        },
+        /**
+         * Read the project into the memory.
+         *
+         * The preload puts the code of the project in the memory before the run: the
+         * manifests of it, the source of it and the docs go first, and the noisy folders
+         * — the build, the dependencies — are walked past. The files that do not fit
+         * stay on the disk, and the note of them says so.
+         *
+         * @param {{ maxBytes?: number, maxFiles?: number, maxDepth?: number }} [options]
+         * @returns {Promise<{ files: number, bytes: number, spilled: number }>}
+         */
+        async preload(options = {}) {
+            const maxBytes = Math.max(0, Math.min(PRELOAD_LIMIT, Number(options.maxBytes ?? PRELOAD_LIMIT)));
+            const maxFiles = Math.max(0, Math.min(PRELOAD_FILES, Number(options.maxFiles ?? PRELOAD_FILES)));
+            const maxDepth = Math.max(1, Math.min(PRELOAD_DEPTH, Number(options.maxDepth ?? PRELOAD_DEPTH)));
+            let files = 0;
+            let bytes = 0;
+            let spilled = 0;
+
+            /**
+             * The weight of a file: the important ones go into the memory first.
+             *
+             * @param {string} name
+             * @returns {number} the bigger, the sooner
+             */
+            const weightOf = (name) => {
+                if (/^(package\.json|readme\.md|tsconfig.*\.json|.*\.config\.[jt]s)$/i.test(name)) {
+                    return 0;
+                }
+                if (/\.(md|mdx|txt)$/i.test(name)) {
+                    return 1;
+                }
+                if (/\.(ts|tsx|js|jsx|mjs|cjs|json|scss|css|html|py|rs|go)$/i.test(name)) {
+                    return 2;
+                }
+                return 4;
+            };
+
+            /**
+             * The walk of the tree.
+             *
+             * @param {string} dir
+             * @param {string} prefix
+             * @param {number} depth
+             * @returns {Promise<void>}
+             */
+            const walk = async (dir, prefix, depth) => {
+                if (depth > maxDepth) {
+                    return;
+                }
+                let entries = [];
+                try {
+                    entries = await this.readdir(dir);
+                } catch {
+                    return;
+                }
+                entries.sort((a, b) => (weightOf(a.name) - weightOf(b.name))
+                    || a.name.localeCompare(b.name));
+                for (const entry of entries) {
+                    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+                    const abs = joinPath(dir, entry.name);
+                    if (entry.isSymbolicLink) {
+                        continue;
+                    }
+                    if (entry.isDirectory) {
+                        // The noisy folders are not the code of the project.
+                        if (PRELOAD_SKIP.test(entry.name)) {
+                            continue;
+                        }
+                        await walk(abs, relative, depth + 1);
+                        continue;
+                    }
+                    if (!entry.isFile) {
+                        continue;
+                    }
+                    // The memory is full: the file stays on the disk, and it is marked.
+                    if (bytes >= maxBytes || files >= maxFiles) {
+                        spilled += 1;
+                        continue;
+                    }
+                    let content = null;
+                    try {
+                        content = await this.readFile(abs);
+                    } catch {
+                        continue;
+                    }
+                    if (!content) {
+                        continue;
+                    }
+                    const size = byteLength(content);
+                    if (bytes + size > maxBytes) {
+                        spilled += 1;
+                        continue;
+                    }
+                    this.readMemory.set(relative, {
+                        size,
+                        lines: 0,
+                        content,
+                    });
+                    files += 1;
+                    bytes += size;
+                }
+            };
+
+            await walk(root, '', 1);
+            return { files, bytes, spilled };
+        },
         async readFile(abs) {
             const doc = findDocument(vscode, abs);
             if (doc) {
@@ -948,7 +1086,10 @@ async function listFiles(args, io, signal) {
 async function readFileTool(args, io) {
     const file = args.path;
     const { abs, rel } = await resolveInside(io, file, { allowRoot: false });
-    const info = await io.stat(abs);
+    // The memory of the file comes **first**: the file is in it — the preload put it
+    // there — and the answer comes from the memory, without touching the disk.
+    const remembered = io.readMemory?.get(rel);
+    const info = remembered?.content ? { size: remembered.size, isFile: true, isDirectory: false, isSymbolicLink: false } : await io.stat(abs);
     if (!info) {
         throw new Error(`Файл не найден: ${file}`);
     }
@@ -961,17 +1102,20 @@ async function readFileTool(args, io) {
     if (info.size > WRITE_LIMIT) {
         throw new Error(`Файл больше лимита ${formatBytes(WRITE_LIMIT)}.`);
     }
-    // The memory of the file: the second reading of it is answered from it.
-    const remembered = io.readMemory?.get(rel);
-    if (remembered && remembered.size === info.size) {
-        return {
-            output: `# ${rel} — уже прочитан (${remembered.lines} строк, ${formatBytes(info.size)}); содержимое не изменилось.`,
-            summary: `${file}: уже прочитан`,
-        };
-    }
-    const buffer = await io.readFile(abs);
-    if (!buffer) {
-        throw new Error(`Файл не найден: ${file}`);
+    let buffer = null;
+    if (remembered && remembered.size === info.size && remembered.content) {
+        buffer = remembered.content;
+    } else {
+        buffer = await io.readFile(abs);
+        if (!buffer) {
+            throw new Error(`Файл не найден: ${file}`);
+        }
+        // The file goes into the memory: the next reading of it is answered from here.
+        io.readMemory?.set(rel, {
+            size: info.size,
+            lines: 0,
+            content: buffer,
+        });
     }
     if (buffer.subarray(0, 8192).includes(0)) {
         throw new Error(`Бинарный файл (${formatBytes(info.size)}); для изображений используйте view_image.`);
@@ -1001,8 +1145,9 @@ async function readFileTool(args, io) {
     const width = String(to).length;
     const numbered = selected.map((line, index) => `${String(from + index).padStart(width)}| ${line}`).join('\n');
     const header = `# ${rel} — строки ${from}-${to} из ${total}${truncated ? ' (усечено по размеру; запросите диапазон start_line/end_line)' : ''}`;
-    // The file goes into the memory: the second reading of it is answered from it.
-    io.readMemory?.set(rel, { size: info.size, lines: total });
+    // The file goes into the memory — with its **content**, so the next reading of it is
+    // answered from here, without the disk.
+    io.readMemory?.set(rel, { size: info.size, lines: total, content: buffer });
     return { output: `${header}\n${numbered}`, summary: `${file}: строки ${from}-${to}/${total}` };
 }
 

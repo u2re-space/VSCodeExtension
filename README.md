@@ -330,6 +330,26 @@ it works on a remote machine too):
 
 The dialogs are bounded: the panel keeps the last thirty of them.
 
+### The flat file system
+
+The file system of a run is **flat**: the memory first, the disk after. The idea is the
+one of a hand on the keyboard — the code that the work needs is in the memory, and the
+rest is marked as "still on the disk".
+
+Before the run, the **preload** reads the project into the memory: the manifests of it,
+the source of it and the docs go first (the order of the preload is the order of the
+value), and the noisy folders — the build, the dependencies — are walked past. The files
+that do not fit stay on the disk, and they are marked.
+
+Every path carries a **note**: `ram` or `disk`. The tools of the editor answer from the
+memory, so the work of the run does not wait for the disk; and the program of Code Mode
+asks for the note (`fs.note`) and for the card of the preload (`fs.card`) — so it sees
+the code of the memory on the palm of its hand, and the rest of the project is marked
+as "still on the disk".
+
+The memory dies with the run, and the writing of a file makes it stale.
+
+
 ---
 
 ## The settings

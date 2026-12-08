@@ -443,6 +443,10 @@ export async function agent(context) {
      * The terminal of the agent keeps its commands out of the history of the system —
      * unless the user wants them there.
      *
+     * The memory of the run lives here: the file system of the run is **flat** — the
+     * memory first, the disk after — and the memory is shared by every tool of the run.
+     * So the file system is made **once** for the run, and the preload fills it.
+     *
      * @param {string} root
      * @returns {object}
      */
@@ -451,6 +455,34 @@ export async function agent(context) {
         io.suppressHistory = settingsOf().terminalHistory !== 'persist';
         io.terminalVisibility = settingsOf().terminalVisibility;
         return io;
+    };
+
+    /** The file system of the run: one for the whole run, with its memory. */
+    let runIo = null;
+
+    /**
+     * The file system of the run, with the code of the project in the memory.
+     *
+     * The preload reads the project into the memory before the run: the manifests of
+     * it, the source of it and the docs go first, and the noisy folders are walked
+     * past. So the tools of the editor answer from the memory, and the work of the run
+     * does not wait for the disk.
+     *
+     * @param {string} root
+     * @returns {Promise<object>}
+     */
+    const runFileSystem = async (root) => {
+        if (runIo && runIo.root === root) {
+            return runIo;
+        }
+        runIo = workspaceIo(root);
+        try {
+            const card = await runIo.preload();
+            trace(`the memory of the run: ${card.files} файлов, ${Math.round(card.bytes / 1024)} КБ, ${card.spilled} на диске`);
+        } catch (error) {
+            trace(`the preload failed: ${error?.message ?? String(error)}`);
+        }
+        return runIo;
     };
 
     /** The gate of the rights: the memory of the decisions of the user. */
@@ -470,13 +502,14 @@ export async function agent(context) {
 
     const bus = createBus({
         WebSocketImpl: globalThis.WebSocket,
-        onToolRequest: (frame, cwd, signal) => {
+        onToolRequest: async (frame, cwd, signal) => {
             const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
             const root = typeof cwd === 'string' && cwd.trim() ? cwd : folder;
             if (!root) {
                 return executeProcessing(frame, { root: '' }, signal);
             }
-            return executeProcessing(frame, workspaceIo(root), signal);
+            // The file system of the run: one for the whole run, with the memory of it.
+            return executeProcessing(frame, await runFileSystem(root), signal);
         },
         onApproval: async ({ name, args }) => {
             const category = toolCategory(name);
@@ -1238,6 +1271,9 @@ export async function agent(context) {
                 // The shell of the commands: the model writes the commands of the shell
                 // it knows, and the trace says which one it is.
                 trace(`the shell of the commands: ${workspaceIo(cwd).shell}`);
+                // The code of the project goes into the memory before the run: the tools
+                // of the editor answer from it, and the work does not wait for the disk.
+                await runFileSystem(cwd);
                 const result = bus.submit({
                     command: message.command,
                     prompt: message.prompt,
