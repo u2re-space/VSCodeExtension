@@ -156,8 +156,8 @@ Protocol of the server uses (`SERVER_MODES` of `acp/profile-server.js`):
 |---|---|---|
 | `ask` (Спросить) | `ask` | 8 |
 | `plan` (План) | `ask` | 12 |
-| `code` (Код) | `run` | 40 |
-| `auto` (Авто) | `run` | 40 |
+| `code` (Код) | `run` | 120 |
+| `auto` (Авто) | `run` | 120 |
 | `chat` (Болтовня) | `chat` | 4 |
 
 A turn is one question of the model to the API. The work of the project needs many of

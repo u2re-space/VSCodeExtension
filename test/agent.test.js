@@ -318,14 +318,14 @@ suite('agent protocol', () => {
         // names the budget of the mode in the frame.
         const withBudget = submissionFrame({
             command: 'run', prompt: 'fix', cwd: 'C:\\work', approve: 'ask', phase: 'idle',
-            maxTurns: 40,
+            maxTurns: 120,
         });
-        assert.strictEqual(withBudget.frames[0].maxTurns, 40);
+        assert.strictEqual(withBudget.frames[0].maxTurns, 120);
         // No budget in the frame: the house keeps its own.
         const without = submissionFrame({ command: 'run', prompt: 'fix', cwd: 'C:\\work', approve: 'ask', phase: 'idle' });
         assert.strictEqual(without.frames[0].maxTurns, undefined);
         // A broken budget is no budget: the server must not see a nonsense.
-        for (const bad of [0, -1, 1.5, '40', NaN, Infinity]) {
+        for (const bad of [0, -1, 1.5, '120', NaN, Infinity]) {
             const frame = submissionFrame({
                 command: 'run', prompt: 'fix', cwd: 'C:\\work', approve: 'ask', phase: 'idle',
                 maxTurns: bad,

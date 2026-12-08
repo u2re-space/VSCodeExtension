@@ -231,7 +231,7 @@ const command = (socket, id, method, params = {}) => new Promise((resolve, rejec
 let socket = null;
 try {
     let list = [];
-    for (let attempt = 0; attempt < 40; attempt += 1) {
+    for (let attempt = 0; attempt < 120; attempt += 1) {
         list = await (await fetch(`http://127.0.0.1:${port}/json/list`).catch(() => null))?.json() ?? [];
         if (list.length) {
             break;

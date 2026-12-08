@@ -15,7 +15,7 @@ import { createBus } from '../src/agent/bus.mjs';
 import { createWorkspaceIo, executeProcessing } from '../src/agent/processing.mjs';
 
 const prompt = process.argv[2] || 'Посчитай файлы в папке src.';
-const budget = Number(process.argv[3]) || 40;
+const budget = Number(process.argv[3]) || 120;
 const url = process.argv[4] || 'ws://127.0.0.1:8765';
 const token = process.argv[5] || '';
 const cwd = process.argv[6] || process.cwd();
