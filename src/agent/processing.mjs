@@ -158,6 +158,12 @@ function samePath(left, right) {
  * A pattern is a glob: `*` is any text except the slash, `**` is any text, `?` is one
  * character. The rule is the one of the catalog of the server (`globMatcher`).
  *
+ * The pattern is matched against **the whole relative path** and against the name of the
+ * file — so `*.tsx` finds `menu.tsx`, and the pattern with the double star finds
+ * `src/components/menu/menu.tsx`. A pattern that matched only the name of the file told
+ * the model that the project was empty, and the model read the files of it one by one
+ * until the budget of the turns was gone.
+ *
  * @param {string} pattern
  * @returns {RegExp|null}
  */
@@ -168,11 +174,14 @@ function globMatcher(pattern) {
     }
     const body = text
         .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*\*\//g, '(?:.*/)?')
-        .replace(/\*\*/g, '.*')
+        .replace(/\*\*/g, '\u0000')
         .replace(/\*/g, '[^/]*')
-        .replace(/\?/g, '[^/]');
-    return new RegExp(`^${body}$`, 'i');
+        .replace(/\?/g, '[^/]')
+        .replace(/\u0000/g, '.*');
+    // The pattern is not anchored at the start: the double star of it may be empty, and
+    // the pattern must find the file by its path — `src/components/menu/menu.tsx`.
+    const head = body.startsWith('.*') ? `^${body}` : `^(?:.*/)?${body}`;
+    return new RegExp(`${head}(?:/.*)?$`, 'i');
 }
 
 /**
@@ -930,6 +939,10 @@ async function searchFiles(args, io, signal) {
             if (names && !names.test(entry.name) && !names.test(relative)) {
                 continue;
             }
+            // The file is looked at — the counter says how many of them the search has
+            // read. The model reads that number, so it must be the truth: a search that
+            // says "0 файлов" tells the model that the project is empty.
+            scanned += 1;
             if (!inContent) {
                 // The paths are matched, not the text of the files.
                 if (!matchPath(query, regex, matcher, relative)) {
@@ -957,7 +970,6 @@ async function searchFiles(args, io, signal) {
             } catch {
                 continue;
             }
-            scanned += 1;
             const lines = text.split(/\r?\n/);
             for (let i = 0; i < lines.length; i++) {
                 const line = lines[i];

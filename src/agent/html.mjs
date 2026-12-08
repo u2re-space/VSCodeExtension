@@ -67,8 +67,8 @@ const toolGlyph = (name) => TOOL_GLYPH[String(name ?? '')] ?? 'sparkle';
 const MODES = [
     { id: 'ask', title: 'Спросить', glyph: 'chat-circle', command: 'ask', maxTurns: 8 },
     { id: 'plan', title: 'План', glyph: 'list-bullets', command: 'ask', maxTurns: 12 },
-    { id: 'code', title: 'Код', glyph: 'pencil-simple', command: 'run', maxTurns: 40 },
-    { id: 'auto', title: 'Авто', glyph: 'sparkle', command: 'run', maxTurns: 40 },
+  { id: 'code', title: 'Код', glyph: 'pencil-simple', command: 'run', maxTurns: 120 },
+    { id: 'auto', title: 'Авто', glyph: 'sparkle', command: 'run', maxTurns: 120 },
     { id: 'chat', title: 'Болтовня', glyph: 'dots-three', command: 'chat', maxTurns: 4 },
 ];
 

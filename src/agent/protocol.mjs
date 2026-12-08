@@ -137,7 +137,7 @@ export const CLIENT_TOOLS = Object.freeze([
     },
     {
         name: 'read_file',
-        description: 'A text file of the workspace of the editor, with the numbered lines.',
+        description: 'A text file of the workspace of the editor, with the numbered lines. Use start_line and end_line for a big file — a file of a thousand lines does not have to be read whole.',
         category: 'read',
         parameters: {
             type: 'object',
@@ -160,7 +160,7 @@ export const CLIENT_TOOLS = Object.freeze([
                 path: { type: 'string', description: 'The path, relative to the root of the workspace.' },
                 regex: { type: 'boolean', description: 'The query is a regular expression.' },
                 inContent: { type: 'boolean', description: 'The text of the files is searched. False = the paths are matched.' },
-                glob: { type: 'string', description: 'The names of the files to search in, like `*.scss`.' },
+                glob: { type: 'string', description: 'The names of the files to search in, like `*.scss` or `**/*.tsx`.' },
             },
             required: ['query'],
         },

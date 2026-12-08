@@ -26,6 +26,15 @@ import { TOOL_CATEGORIES } from './protocol.mjs';
 const toolCategory = (name) => TOOL_CATEGORIES[String(name ?? '')] ?? 'other';
 
 /**
+ * The deadline of the question of the rights.
+ *
+ * The card of the panel is only visible when the panel is open. So a question that
+ * nobody answers must end by itself — or the run waits forever, and the user sees a
+ * run that "does nothing".
+ */
+const RIGHTS_TIMEOUT_MS = 120_000;
+
+/**
  * The line of the question of the rights: what the tool is about to do.
  *
  * @param {string} name
@@ -304,6 +313,9 @@ export async function agent(context) {
     };
 
     const post = (message) => {
+        // The trace of the run: the events of it go to the channel of the output, so the
+        // user can read what the agent did after the fact.
+        traceMessage(message);
         // The dialog of the panel is kept as it goes.
         const part = partOf(message);
         if (part) {
@@ -353,6 +365,12 @@ export async function agent(context) {
      * the server runs the tool itself. So the editor asks, and the answer of the user
      * goes back to the panel as a card with the buttons of it.
      *
+     * The question has a **deadline**. The card of the panel is only visible when the
+     * panel is open — and the run of the agent goes on while nobody answers it, so the
+     * agent waits and the user sees nothing. A question that nobody answers must end:
+     * the tool is refused, the run continues, and the answer of the user comes too late
+     * for this run.
+     *
      * @param {{ name: string, category: string, preview?: string, title?: string }} request
      * @returns {Promise<string>} the decision of the user
      */
@@ -365,7 +383,50 @@ export async function agent(context) {
             category: request.category,
             preview: request.preview ?? '',
         });
-        rightsWaiters.set(requestId, resolve);
+        trace(`the rights are asked: ${request.name} (${request.category})`);
+        // The question goes to the editor too: the panel may be closed, and the user
+        // must know that the agent is waiting for the answer.
+        try {
+            vscode.window.showInformationMessage(
+                `Агент ждёт разрешения: ${request.name}`,
+                'Разрешить',
+                'Всегда',
+                'Отклонить',
+            ).then((choice) => {
+                const decision = choice === 'Разрешить'
+                    ? 'yes'
+                    : choice === 'Всегда'
+                        ? 'always'
+                        : choice === 'Отклонить'
+                            ? 'no'
+                            : '';
+                if (!decision) {
+                    return;
+                }
+                // The card of the panel is closed too: the question is answered.
+                post({ type: 'approvalResolved', requestId, decision });
+                const waiter = rightsWaiters.get(requestId);
+                if (waiter) {
+                    rightsWaiters.delete(requestId);
+                    waiter(decision);
+                }
+            }, () => {});
+        } catch {
+            /* the editor has no windows */
+        }
+        const timer = setTimeout(() => {
+            if (!rightsWaiters.has(requestId)) {
+                return;
+            }
+            rightsWaiters.delete(requestId);
+            trace(`the rights were not answered: ${request.name} — the tool is refused`);
+            post({ type: 'approvalResolved', requestId, decision: 'no' });
+            resolve('no');
+        }, RIGHTS_TIMEOUT_MS);
+        rightsWaiters.set(requestId, (decision) => {
+            clearTimeout(timer);
+            resolve(decision);
+        });
     });
 
     const rightsWaiters = new Map();
@@ -487,6 +548,58 @@ export async function agent(context) {
 
     const output = vscode.window.createOutputChannel('U2RE Agent');
     context.subscriptions.push(output);
+
+    /**
+     * The trace of the run.
+     *
+     * The panel shows the life of the run, but the panel is a picture: when the agent
+     * keeps asking the same thing, the user needs to know **what** it asked and **what**
+     * it got back. So every event of the run goes to the channel of the output — the
+     * log of the editor keeps it, and the run can be read after the fact.
+     *
+     * @param {string} text
+     * @returns {void}
+     */
+    const trace = (text) => {
+        try {
+            output.appendLine(text);
+        } catch {
+            /* the channel is gone */
+        }
+    };
+
+    /** The trace of the messages of the panel: the tools, the answers and the errors. */
+    const traceMessage = (message) => {
+        if (!message || typeof message.type !== 'string') {
+            return;
+        }
+        if (message.type === 'tool') {
+            if (message.phase === 'done') {
+                trace(`tool ${message.name} ${message.ok ? 'ok' : 'FAILED'} — ${message.summary ?? ''}`);
+                if (message.error) {
+                    trace(`  the error: ${message.error}`);
+                }
+                const text = String(message.output ?? '');
+                if (text.trim()) {
+                    trace(`  the output: ${text.slice(0, 500).replace(/\n/g, ' | ')}`);
+                }
+            } else if (message.phase === 'start') {
+                trace(`tool ${message.name} — the call`);
+            }
+            return;
+        }
+        if (message.type === 'textDone') {
+            trace(`the answer: ${String(message.text ?? '').slice(0, 300).replace(/\n/g, ' | ')}`);
+            return;
+        }
+        if (message.type === 'log') {
+            trace(`log(${message.level ?? 'info'}): ${String(message.text ?? '').slice(0, 300)}`);
+            return;
+        }
+        if (message.type === 'status') {
+            trace(`status ${message.state ?? ''}: ${String(message.detail ?? '')}`);
+        }
+    };
 
     /**
      * The catalog of the models, read from the server.
@@ -1101,6 +1214,10 @@ export async function agent(context) {
                 }
                 await ensureBus(true);
                 const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
+                // The trace of the start of the run: what was asked, with what model
+                // and with what budget of the turns.
+                trace(`the run starts: the command ${message.command}, the model ${typeof message.model === 'string' && message.model.trim() ? message.model : '(the house)'}, the budget ${budgetOfTurns(message.maxTurns, settingsOf().maxTurns) ?? '(the house)'}`);
+                trace(`the question: ${String(message.prompt ?? '').slice(0, 300)}`);
                 const result = bus.submit({
                     command: message.command,
                     prompt: message.prompt,
@@ -1140,6 +1257,7 @@ export async function agent(context) {
                 const waiter = rightsWaiters.get(message.requestId);
                 if (waiter) {
                     rightsWaiters.delete(message.requestId);
+                    trace(`the rights are answered: ${message.name ?? ''} — ${message.decision}`);
                     waiter(message.decision);
                     return;
                 }

@@ -2243,6 +2243,32 @@ suite('agent processing', () => {
         assert.notStrictEqual(created.hideFromUser, true, 'the terminal of the agent must be visible');
     });
 
+    test('the search of the editor finds the file by its path', async () => {
+        // The pattern with the double star must find the file by its path — the model
+        // asked for `**/*.tsx`, got "0 совпадений", and read the files of the project
+        // one by one until the budget of the turns was gone.
+        const dir = temp();
+        try {
+            fs.mkdirSync(path.join(dir, 'src', 'components', 'menu'), { recursive: true });
+            fs.writeFileSync(path.join(dir, 'src', 'components', 'menu', 'menu.tsx'), 'export const menu = 1;\n');
+            const io = diskIo(dir);
+            const result = await executeProcessing({
+                name: 'search_files',
+                args: { query: 'menu', path: 'src', glob: '**/*.tsx' },
+            }, io);
+            assert.ok(!result?.error, `the search must not fail: ${result?.error}`);
+            assert.match(String(result?.output ?? ''), /menu\.tsx/, 'the search must find the file');
+            // The plain pattern of the name of the file must work too.
+            const plain = await executeProcessing({
+                name: 'search_files',
+                args: { query: 'menu', path: 'src', glob: '*.tsx' },
+            }, io);
+            assert.match(String(plain?.output ?? ''), /menu\.tsx/, 'the search must find the file by its name');
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     test('the commands of the agent stay out of the history of the system', async () => {
         // The command of the agent goes into the terminal with a **space** in front of
         // it, and the shell is taught to keep the lines that start with a space out of
