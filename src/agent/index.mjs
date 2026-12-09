@@ -41,6 +41,47 @@ const toolCategory = (name) => TOOL_CATEGORIES[String(name ?? '')] ?? 'other';
 const RIGHTS_TIMEOUT_MS = 90_000;
 
 /**
+ * The words that mean "continue the work".
+ *
+ * The user asks to continue when the run stopped at the limit of the turns. The
+ * question is short and it is about the work that was stopped — so the editor reads
+ * the intent and continues the run instead of starting a new one.
+ */
+const CONTINUE_WORDS = [
+    'продолжи',
+    'продолжай',
+    'дальше',
+    'давай дальше',
+    'continue',
+    'resume',
+    'keep going',
+];
+
+/**
+ * The run that the question continues — or an empty string, when the question starts
+ * a new work.
+ *
+ * The server keeps the conversation of a run that stopped, so the model sees what it
+ * has already done and continues from the point where it stopped. Without it the agent
+ * begins from nothing: it reads the whole project again, and the budget of the turns is
+ * gone before the work is done.
+ *
+ * @param {string} prompt the question of the user
+ * @param {string} lastRunId the id of the last run of this client
+ * @returns {string} the id of the run to continue, or an empty string
+ */
+export function continuesRun(prompt, lastRunId) {
+    const text = String(prompt ?? '').trim().toLowerCase();
+    if (!text || !lastRunId) {
+        return '';
+    }
+    // The question must be **about** the work: "продолжи" continues it, and
+    // "продолжи работу над кнопкой" continues it too.
+    const wanted = CONTINUE_WORDS.some((word) => text.includes(word));
+    return wanted ? String(lastRunId) : '';
+}
+
+/**
  * The line of the question of the rights: what the tool is about to do.
  *
  * @param {string} name
@@ -1291,6 +1332,10 @@ export async function agent(context) {
                     // every run. The setting is the budget: the user knows his
                     // project better than the house does.
                     maxTurns: budgetOfTurns(message.maxTurns, settingsOf().maxTurns),
+                    // The run that this one continues: the server keeps the
+                    // conversation of a run that stopped, so the work continues from
+                    // the point where it stopped.
+                    continue: continuesRun(message.prompt, bus.lastRun().runId),
                 });
                 if (result && typeof result.then === 'function') {
                     reportSubmit(await result);

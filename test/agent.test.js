@@ -5,6 +5,7 @@ import path from 'path';
 
 import { agentHtml } from '../src/agent/html.mjs';
 import { createAcpClient, shellCommand } from '../src/agent/acp.mjs';
+import { continuesRun } from '../src/agent/index.mjs';
 import { detectKind, readAttachment } from '../src/agent/attachments.mjs';
 import { approvalKey, createApprovalGate } from '../src/agent/approval.mjs';
 import { createBus } from '../src/agent/bus.mjs';
@@ -2425,6 +2426,20 @@ suite('agent processing', () => {
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }
+    });
+
+    test('the question that continues names the run to continue', () => {
+        // The server keeps the conversation of a run that stopped, so the work continues
+        // from the point where it stopped. The question that continues says so.
+        assert.strictEqual(continuesRun('Продолжи с того места, где остановился.', 'run-1'), 'run-1');
+        assert.strictEqual(continuesRun('продолжай', 'run-1'), 'run-1');
+        assert.strictEqual(continuesRun('давай дальше', 'run-1'), 'run-1');
+        assert.strictEqual(continuesRun('continue the work', 'run-1'), 'run-1');
+        // A new work is not a continuation.
+        assert.strictEqual(continuesRun('Сделай меню-боковушку', 'run-1'), '');
+        // Without a run there is nothing to continue.
+        assert.strictEqual(continuesRun('продолжи', ''), '');
+        assert.strictEqual(continuesRun('', 'run-1'), '');
     });
 
     test('the commands of the agent stay out of the history of the system', async () => {

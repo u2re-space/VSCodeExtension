@@ -417,7 +417,7 @@ export function toolResultFrame(requestId, result) {
  * @param {{ command: string, prompt: string, cwd: string, approve: string, model?: string, maxTurns?: number, attachments?: object[] }} input
  * @returns {object}
  */
-export function startFrame({ command, prompt, cwd, approve, model, maxTurns, attachments }) {
+export function startFrame({ command, prompt, cwd, approve, model, maxTurns, attachments, continue: continues }) {
     const frame = {
         type: 'start',
         command,
@@ -435,6 +435,11 @@ export function startFrame({ command, prompt, cwd, approve, model, maxTurns, att
     // server has one budget for every run.
     if (Number.isSafeInteger(maxTurns) && maxTurns > 0) {
         frame.maxTurns = maxTurns;
+    }
+    // The run that this one continues: the server keeps the conversation of a run that
+    // stopped, so the work continues from the point where it stopped.
+    if (typeof continues === 'string' && continues.trim()) {
+        frame.continue = continues.trim();
     }
     // The attachments of the question: the pictures go to `images`, the rest to `files`.
     // The type of every one of them is decided by the bytes, on the side of the server.
@@ -460,7 +465,7 @@ export function startFrame({ command, prompt, cwd, approve, model, maxTurns, att
  * @param {{ command: string, prompt: string, cwd: string, approve: string, phase: any, model?: string, maxTurns?: number, attachments?: object[] }} input
  * @returns {{ frames: object[] }|{ error: string }}
  */
-export function submissionFrame({ command, prompt, cwd, approve, phase, model, maxTurns, attachments }) {
+export function submissionFrame({ command, prompt, cwd, approve, phase, model, maxTurns, attachments, continue: continues }) {
     if (typeof prompt !== 'string' || prompt.trim() === '') {
         return { error: 'empty' };
     }
@@ -474,7 +479,7 @@ export function submissionFrame({ command, prompt, cwd, approve, phase, model, m
     if (typeof cwd !== 'string' || cwd.trim() === '') {
         return { error: 'no-workspace' };
     }
-    const start = startFrame({ command, prompt, cwd, approve, model, maxTurns, attachments });
+    const start = startFrame({ command, prompt, cwd, approve, model, maxTurns, attachments, continue: continues });
     if (running && phase.runId) {
         return { frames: [{ type: 'cancel', runId: phase.runId }, start] };
     }

@@ -27,6 +27,15 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
     let hubReady = false;
     let pending = null;
     let submitted = null;
+    /**
+     * The last run of this client: its id and how it ended.
+     *
+     * The server keeps the conversation of a run that stopped, so the work may be
+     * continued from the point where it stopped — and the editor names the run to
+     * continue.
+     */
+    let lastRunId = '';
+    let lastRunStatus = '';
     let toolsRefused = false;
     let protocol = '';
     /** The frames the client sent: the check of the server reads them. */
@@ -332,6 +341,11 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
                     phase = 'idle';
                     submitted = null;
                 }
+                // The run is over, but the server **keeps its conversation** — so the work
+                // may be continued from the point where it stopped. The editor remembers
+                // the id of the run, so the next question may continue it.
+                lastRunId = typeof frame.runId === 'string' ? frame.runId : lastRunId;
+                lastRunStatus = String(frame.status ?? '');
                 // The questions of the rights of the run are over: the server has
                 // forgotten the ids of them.
                 onRunEnded?.(frame.runId);
@@ -434,6 +448,17 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
         sent() {
             return sentFrames;
         },
+        /**
+         * The last run of this client: its id and how it ended.
+         *
+         * The server keeps the conversation of a run that stopped, so the work may be
+         * continued from the point where it stopped.
+         *
+         * @returns {{ runId: string, status: string }}
+         */
+        lastRun() {
+            return { runId: lastRunId, status: lastRunStatus };
+        },
         submit(input) {
             const stored = {
                 command: input.command,
@@ -447,6 +472,9 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
                 // The budget of the turns of the run: the work of the project needs
                 // many of them, and the server has one budget for every run.
                 maxTurns: input.maxTurns,
+                // The run that this one continues: the server keeps its conversation, so
+                // the work continues from the point where it stopped.
+                continue: input.continue ?? '',
             };
             if (!hubReady) {
                 const preview = submissionFrame({ ...stored, phase });
