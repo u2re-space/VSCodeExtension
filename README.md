@@ -189,6 +189,27 @@ The editor reads the intent of the question (`продолжи`, `давай д�
 names the run to continue. A new work — «сделай меню-боковушку» — is not a
 continuation: it starts a new run.
 
+### The connection drops
+
+The connection of the editor may drop while the work of the agent is going on — a sleep
+of the machine, a network that blinked. The run is **not** killed: it waits for the
+client, the server keeps it, and the client takes it back when it comes back. So the
+work of many minutes is not lost — it continues from the point where it stopped.
+
+The panel says that the run waits (`нет связи — прогон ждёт`).
+
+### The shell of the commands
+
+The model writes the commands of the shell it knows — and it does not know the shell of
+the user. So the catalog of the tools names the **real** shell of the machine, and the
+model writes the syntax of it:
+
+> The shell of this machine is **powershell**: the command must be the command of that
+> shell.
+
+Without it the command of another shell fails (`out-file: Could not find a part of the
+path 'C:\dev\null'`), and the model tries again and again.
+
 ### The question of the rights
 
 The server of the 0.3.0 trusts the holder of a tool: it asks the user only when the

@@ -36,6 +36,16 @@ Read only when the task needs prior decisions. Append a line only if a later cha
 - The **token and the address of the bus come from the same place**: the port of the setting may point at another server, and the token of the record belongs to the server of the record. The token of the setting wins, unless the server is the one this extension started (the record knows the truth). Otherwise the server closes the socket with the code 1008 and the panel says `Неверный токен.`
 - The **budget of the turns** is the budget of the mode (`SERVER_MODES`: `ask` 8, `plan` 12, `code`/`auto` 40, `chat` 4), and the setting `vext.agent.maxTurns` **is** the budget — not a multiplier (the user knows his project better than the house does). The ceiling of the server is 200 — `AI_SERVE_MAX_TURNS`. The server honours `frame.maxTurns` on the bus path.
 - A run that stops at the limit of the turns must **keep its conversation**, or «продолжи» starts from nothing and the agent reads the whole project again. The hub keeps the conversation of the stopped runs (`historyOf`), the frame names the run it continues (`continue`), and the editor reads the intent of the question (`continuesRun`: «продолжи», «давай дальше», «continue»). A new work is not a continuation.
+- A run whose owner **disconnects** must **wait**, not die: the hub keeps it with the
+  status `waiting`, lists it among the runs of the server, and the client takes it back
+  with the frame `resume`. The work of the agent is many minutes long — a sleep of the
+  machine must not throw it away.
+- The **catalog of the tools names the real shell** of the machine (`clientToolsFor`):
+  the model writes the commands of the shell it knows, and the commands of another shell
+  fail (`out-file: Could not find a part of the path 'C:\dev\null'`).
+- A socket that dies in the network **never fires its close** — so the bus must be told
+  about the loss itself (`socketDropped` / `lost`). And the code 1006 of a close is
+  **reserved**: a socket may not send it, and the attempt throws.
 - The **pattern of the search** must match the path of the file, not only its name: `**/*.tsx` has to find `src/components/menu/menu.tsx`. The matcher was anchored at the start and at the end, so the pattern found nothing and the answer said "просмотрено файлов: 0" — and the model read the files of the project one by one until the budget of the turns was gone. The counter of the files that were looked at must be the truth too: it is what the model reads.
 - The **shell of the commands** must be named: the model writes the commands of the shell it knows (bash on the machine of the developer), and the terminal of the user answered them with an error — the model read file after file after the errors. `defaultShell(vscode)` names the shell of the machine of the user, and the description of the tool says so.
 - The **answer of the reading of a file** is cut at 48 KiB (`READ_ANSWER_LIMIT`), and the editor keeps the **memory of the files it read**: the second reading of a file is answered from the memory. The model re-read the same files dozens of times — the context grew, and the model lost the thread of what it had seen.
