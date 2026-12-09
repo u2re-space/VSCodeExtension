@@ -765,12 +765,20 @@ window.addEventListener('message', (event) => {
     if (message_.type === 'run' && message_.status === 'ended') {
         state.answer = null;
         setRunning(false);
-        const result = message_.result === 'cancelled'
+        // The state of the run may be anything the server names: a run that was stopped
+        // (`cancelled`), that failed (`failed`), that was cut off (`terminated`) — and
+        // the panel must not say "готово" about a run that was not.
+        const status = String(message_.result ?? '').toLowerCase();
+        const result = status === 'cancelled'
             ? 'отменено'
-            : message_.result === 'failed'
+            : status === 'failed'
                 ? 'ошибка'
-                : 'готово';
-        line('info', `Запуск ${result}${message_.exitCode ? ` (код ${message_.exitCode})` : ''}`);
+                : status === 'terminated'
+                    ? 'прервано'
+                    : status === 'detached'
+                        ? 'отсоединено'
+                        : 'готово';
+        line(result === 'готово' ? 'info' : 'warn', `Запуск ${result}${message_.exitCode ? ` (код ${message_.exitCode})` : ''}`);
         return;
     }
     if (message_.type === 'approval') {

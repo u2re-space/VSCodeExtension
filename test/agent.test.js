@@ -619,6 +619,47 @@ suite('agent bus', () => {
         bus.close();
     });
 
+    test('the run that waits is taken back when the connection comes back', async () => {
+        // The connection of the editor drops while the work of the agent is going on.
+        // The server keeps the run, and the client takes it back — so the work
+        // continues from the point where it stopped, and it is not lost.
+        const statuses = [];
+        const bus = createBus({
+            WebSocketImpl: FakeSocket,
+            // The wait of the bus is a timer, and the timer opens the socket — the way
+            // it does in the editor.
+            schedule: (fn) => {
+                setTimeout(fn, 0);
+                return 0;
+            },
+            clearSchedule: () => {},
+            onMessage: () => {},
+            onStatus: (message) => statuses.push(message),
+        });
+        bus.connect({ url: 'ws://127.0.0.1:8765', token: 'tok' });
+        FakeSocket.latest.open();
+        FakeSocket.latest.receive({ type: 'ready', runs: [] });
+        bus.submit({ command: 'run', prompt: 'fix tests', cwd: 'C:\\work', approve: 'ask' });
+        FakeSocket.latest.receive({ type: 'run.started', run: { id: 'r1', command: 'run', status: 'running' } });
+        assert.strictEqual(bus.lastRun().running, 'r1');
+
+        // The connection drops.
+        bus.socketDropped();
+        assert.ok(
+            statuses.some((status) => status.state === 'disconnected' && /ждёт/.test(status.detail ?? '')),
+            'the panel must say that the run waits',
+        );
+
+        // The connection comes back: the bus opens a new socket by itself.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const fresh = FakeSocket.latest;
+        fresh.open();
+        fresh.receive({ type: 'ready', runs: [{ id: 'r1', source: 'client', status: 'waiting' }] });
+        const resumed = fresh.sent.find((frame) => frame.type === 'resume');
+        assert.ok(resumed, 'the client must take the run back');
+        assert.strictEqual(resumed.runId, 'r1');
+    });
+
     test('schedules a growing retry after a drop', () => {
         const scheduled = [];
         const bus = createBus({

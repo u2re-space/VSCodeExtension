@@ -300,6 +300,41 @@ export function toolsRegisterFrame(tools = CLIENT_TOOLS) {
 }
 
 /**
+ * The catalog of the tools of the editor, with the **real** shell of the machine in it.
+ *
+ * The model writes the commands of the shell it knows — and it does not know the shell
+ * of the user. So the description of the tool names it: the model writes the syntax of
+ * that shell, and the command does not fail with «out-file: Could not find a part of the
+ * path 'C:\dev\null'».
+ *
+ * @param {string} shell the shell of the machine of the user
+ * @returns {Array<{ name: string, description: string, parameters: object, category: string }>}
+ */
+export function clientToolsFor(shell) {
+    const name = String(shell ?? '').trim();
+    const known = ['powershell', 'pwsh', 'cmd', 'bash', 'sh', 'zsh'].includes(name) ? name : '';
+    return CLIENT_TOOLS.map((tool) => {
+        if (tool.name !== 'run_command' && tool.name !== 'run_script') {
+            return tool;
+        }
+        const properties = { ...tool.parameters.properties };
+        properties.shell = {
+            type: 'string',
+            description: known
+                ? `The interpreter: powershell, pwsh, cmd, bash, sh or zsh. The shell of this machine is **${known}** — write the syntax of it (a command of another shell fails).`
+                : 'The interpreter: powershell, pwsh, cmd, bash, sh or zsh.',
+        };
+        return {
+            ...tool,
+            description: known
+                ? `Run a command in the terminal of the editor. The shell of this machine is **${known}**: the command must be the command of that shell.`
+                : tool.description,
+            parameters: { ...tool.parameters, properties },
+        };
+    });
+}
+
+/**
  * The request of the server to run a tool of the editor.
  *
  * The server sends it when another system calls a tool of the editor through the MCP
@@ -820,6 +855,7 @@ export const __agentTest = {
     answerFrame,
     helloFrame,
     toolsRegisterFrame,
+    clientToolsFor,
     toolCallRequest,
     runTitle,
     isOwnRun,

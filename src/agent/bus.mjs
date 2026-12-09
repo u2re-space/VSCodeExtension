@@ -11,11 +11,12 @@ import {
     toolCallRequest,
     toolResultFrame,
     toolsRegisterFrame,
+    clientToolsFor,
 } from './protocol.mjs';
 
 export function createBus({ WebSocketImpl, schedule = (cb)=>{
     return queueMicrotask?.(cb);
-}, clearSchedule = clearTimeout, onMessage, onStatus, onToolRequest = null, onApproval = null, onRunEnded = null }) {
+}, clearSchedule = clearTimeout, onMessage, onStatus, onToolRequest = null, onApproval = null, onRunEnded = null, shell = '' }) {
     let socket = null;
     let endpoint = null;
     let generation = 0;
@@ -36,6 +37,22 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
      */
     let lastRunId = '';
     let lastRunStatus = '';
+    /**
+     * The run that is **going on** right now.
+     *
+     * The phase of the bus says where the run is (`starting`, `idle`), but the run that
+     * is going on must be known even when the connection drops: the run waits for the
+     * client on the server, and the client takes it back when it comes back.
+     */
+    let runningRunId = '';
+    /**
+     * The connection was dropped while a run was going on.
+     *
+     * The run waits for the client on the server, and the client takes it back when it
+     * comes back. The flag says that the run is waiting — so the resume is sent only
+     * when it is really needed.
+     */
+    let dropped = false;
     let toolsRefused = false;
     let protocol = '';
     /** The frames the client sent: the check of the server reads them. */
@@ -257,6 +274,37 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
         }
     };
 
+    /**
+     * The connection is gone: the bus opens a new one.
+     *
+     * The socket may die in the network and say nothing about it — so the bus is told
+     * about the loss, and it opens a new socket by itself. The wait grows with every
+     * try, so a server that is down does not turn into a storm.
+     *
+     * @param {string} [code] the code of the close
+     * @returns {void}
+     */
+    const lost = (code) => {
+        if (stopped || unauthorized || code === 1008) {
+            if (code === 1008) {
+                unauthorized = true;
+                status('unauthorized', 'Неверный токен.');
+            }
+            return;
+        }
+        // The run that is going on waits for the client on the server: the client takes
+        // it back when it comes back.
+        if (runningRunId) {
+            dropped = true;
+        }
+        delay = nextDelay(delay);
+        status('disconnected', dropped ? 'нет связи — прогон ждёт' : 'нет связи');
+        if (timer) {
+            clearSchedule(timer);
+        }
+        timer = schedule(open, delay);
+    };
+
     const open = () => {
         if (!endpoint || stopped || unauthorized) {
             return;
@@ -296,6 +344,14 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
                 if (Array.isArray(frame.runs)) {
                     for (const run of frame.runs) {
                         rememberRun(run);
+                        // The run of this client that **waits** for it: the connection
+                        // dropped while the work was going on, and the server kept the
+                        // run. The client takes it back — and the work continues from the
+                        // point where it stopped.
+                        if (dropped && run?.id === runningRunId && run.status === 'waiting') {
+                            send({ type: 'resume', runId: run.id });
+                            dropped = false;
+                        }
                     }
                 }
                 for (const claim of claimFrames(frame.runs)) {
@@ -305,7 +361,21 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
                 // The tools of the editor go to the server: another system may call them
                 // through the MCP server of the package.
                 if (!toolsRefused) {
-                    send(toolsRegisterFrame());
+                    send(toolsRegisterFrame(clientToolsFor(shell)));
+                }
+                // The run that waited for this client: the connection dropped while the
+                // work was going on, and the server kept the run. The client takes it
+                // back — and the work continues from the point where it stopped.
+                //
+                // The `ready` frame of the server may come before the frame of the run
+                // that waits — so the resume is sent here as well, and the server
+                // refuses it if the run is not waiting after all.
+                //
+                // The claim is not the ownership: the run was claimed when it started,
+                // and the claim of it says nothing about who owns it now.
+                if (dropped && runningRunId) {
+                    send({ type: 'resume', runId: runningRunId });
+                    dropped = false;
                 }
                 flushPending();
             }
@@ -323,6 +393,20 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
             }
             if (frame.type === 'run.started') {
                 rememberRun(frame.run);
+                // The id of the run is remembered **while it goes**: the connection may
+                // drop in the middle of the work, and the run waits for the client. So
+                // the client must know which run to take back.
+                if (frame.run?.id) {
+                    lastRunId = frame.run.id;
+                    runningRunId = frame.run.id;
+                }
+                // The connection came back while the run was waiting: the run is taken
+                // back now — the `ready` frame of the server may have come before the
+                // frame of the run.
+                if (dropped && runningRunId && hubReady) {
+                    send({ type: 'resume', runId: runningRunId });
+                    dropped = false;
+                }
                 if (frame.run && phase === 'starting') {
                     // The server of the package does not take the claim of the frame
                     // `start`, so the editor claims the run of its own here.
@@ -346,6 +430,10 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
                 // the id of the run, so the next question may continue it.
                 lastRunId = typeof frame.runId === 'string' ? frame.runId : lastRunId;
                 lastRunStatus = String(frame.status ?? '');
+                dropped = false;
+                if (runningRunId === frame.runId) {
+                    runningRunId = '';
+                }
                 // The questions of the rights of the run are over: the server has
                 // forgotten the ids of them.
                 onRunEnded?.(frame.runId);
@@ -362,26 +450,39 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
             if (gen !== generation) {
                 return;
             }
-            clearStartingPhase();
             hubReady = false;
             socket = null;
+            clearStartingPhase();
             abortInflight();
             failPending();
-            if (stopped || unauthorized || event?.code === 1008) {
-                if (event?.code === 1008) {
-                    unauthorized = true;
-                    status('unauthorized', 'Неверный токен.');
-                }
-                return;
-            }
-            delay = nextDelay(delay);
-            status('disconnected', 'нет связи');
-            timer = schedule(open, delay);
+            lost(Number(event?.code ?? 0));
         };
     };
 
     return {
-        connect(next) {
+        /**
+         * The connection drops, the way the network drops it.
+         *
+         * The bus keeps its state: the id of the run, the tools, the phase. The socket
+         * is closed — and the bus opens a new one by itself, and the run that waits for
+         * the client is taken back.
+         *
+         * @returns {void}
+         */
+        socketDropped() {
+            const current = socket;
+            socket = null;
+            hubReady = false;
+            // The connection is gone: the bus must notice it and open a new one. The
+            // `onclose` of the socket may never come — a socket that died in the
+            // network says nothing — so the bus is told here.
+            lost(1006);
+            try {
+                current?.close(1001, 'the network blinked');
+            } catch {
+                /* the socket is gone */
+            }
+        },        connect(next) {
             if (!stopped && !unauthorized && sameTarget(next) && socketPendingOrOpen()) {
                 return;
             }
@@ -457,7 +558,7 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
          * @returns {{ runId: string, status: string }}
          */
         lastRun() {
-            return { runId: lastRunId, status: lastRunStatus };
+            return { runId: lastRunId, status: lastRunStatus, running: runningRunId, dropped };
         },
         submit(input) {
             const stored = {

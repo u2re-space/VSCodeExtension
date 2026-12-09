@@ -7,7 +7,7 @@ import { createCompleteClient, registerAgentCompletion } from './complete.mjs';
 import { createMcpClient } from './mcpclient.mjs';
 import { mcpServerConfiguration } from './mcpconfig.mjs';
 import { readModelCatalog } from './models.mjs';
-import { createWorkspaceIo, executeProcessing } from './processing.mjs';
+import { createWorkspaceIo, defaultShell, executeProcessing } from './processing.mjs';
 import { createStore } from './store.mjs';
 import { agentHome, homeDirectories, loadFirstServeRecord, pidAlive, resolveEndpoint } from './endpoint.mjs';
 import { AgentViewProvider } from './panel.mjs';
@@ -543,6 +543,9 @@ export async function agent(context) {
 
     const bus = createBus({
         WebSocketImpl: globalThis.WebSocket,
+        // The shell of the machine of the user: the catalog of the tools names it, so the
+        // model writes the commands of that shell and not of another one.
+        shell: defaultShell(vscode),
         onToolRequest: async (frame, cwd, signal) => {
             const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
             const root = typeof cwd === 'string' && cwd.trim() ? cwd : folder;
