@@ -95,7 +95,11 @@ if (typeof args === 'string') {
 const command = String(args?.command ?? '');
 console.log('    the command:', JSON.stringify(command));
 
-const ok = toolRequest.name === 'run_command' && command.includes('hello-from-the-terminal');
+// The name of the tool carries the prefix of the client: `vscode__run_command`. The
+// editor finds its own implementation by the name **without** the prefix — and the
+// server asks it by that name.
+const localName = String(toolRequest.name ?? '').replace(/^vscode__/, '');
+const ok = localName === 'run_command' && command.includes('hello-from-the-terminal');
 console.log(ok ? 'ok  the command went through the terminal of the editor' : 'FAIL: the wrong tool was asked for.');
 
 bus.close();
