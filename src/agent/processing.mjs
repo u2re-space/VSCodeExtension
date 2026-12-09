@@ -1,4 +1,5 @@
 import { PROCESSABLE, TOOL_ALIASES } from './protocol.mjs';
+import { fragmentOf, stateBlock } from './file-state.mjs';
 
 /**
  * The limit of one answer of the reading of a file.
@@ -1257,6 +1258,50 @@ async function searchFiles(args, io, signal) {
     return { output: body, summary: `${results.length} совпадений` };
 }
 
+/**
+ * The text of a file, if it is there and it is text.
+ *
+ * The write needs it: **провал записи должен сказать модели, что в файле**. Файл, который
+ * не читается, — это пустой ответ: модели приходится читать файл снова, чтобы повторить
+ * правку.
+ *
+ * @param {object} io the file system of the run
+ * @param {string} abs the absolute path of the file
+ * @returns {Promise<string>} the text of the file, or an empty string
+ * @ai.hint io
+ */
+async function readQuiet(io, abs) {
+    try {
+        const buffer = await io.readFile(abs);
+        if (!buffer || buffer.subarray(0, 8192).includes(0)) {
+            return '';
+        }
+        return utf8.decode(buffer);
+    } catch {
+        // The file is not there, or it is not a text: an empty answer, not a failure.
+        return '';
+    }
+}
+
+/**
+ * The state of the file for the context of the model.
+ *
+ * @param {string} rel the path of the file, in the project
+ * @param {string} text the text of the file
+ * @param {string} title the wording of the header
+ * @param {{ anchor?: string }} [options] where the piece is cut
+ * @returns {string}
+ * @ai.hint pure
+ */
+function stateOf(rel, text, title, options = {}) {
+    return stateBlock({
+        path: rel,
+        text,
+        fragment: fragmentOf(text, options),
+        title,
+    });
+}
+
 async function writeFileTool(args, io) {
     if (typeof args.content !== 'string') {
         throw new Error('content должен быть строкой.');
@@ -1269,15 +1314,32 @@ async function writeFileTool(args, io) {
     if (existing?.isDirectory) {
         throw new Error(`По этому пути находится каталог: ${rel}`);
     }
+    // **Что там.** Провал записи должен сказать модели, что в файле: иначе она читает
+    // файл снова — а чтение она уже платила.
+    const before = existing ? await readQuiet(io, abs) : '';
     if (existing && args.overwrite === false) {
-        throw new Error(`Файл уже существует: ${rel} (overwrite=false).`);
+        return {
+            error: `Файл уже существует: ${rel} (overwrite=false).`,
+            output: stateOf(rel, before, 'Файл как он есть'),
+            summary: `! ${rel}`,
+        };
     }
-    await io.writeFile(abs, args.content);
+    try {
+        await io.writeFile(abs, args.content);
+    } catch (error) {
+        return {
+            error: `Файл не записан: ${error?.message ?? error}`,
+            output: stateOf(rel, before, 'Файл как он есть'),
+            summary: `! ${rel}`,
+        };
+    }
     const created = !existing;
     // The file changed: the memory of it is stale.
     io.readMemory?.delete(rel);
+    // **Что стало.** Модель знает теперь, что в файле, — и правит дальше без чтения.
     return {
-        output: `${created ? 'Создан' : 'Перезаписан'} ${rel} (${formatBytes(byteLength(args.content))}).`,
+        output: `${created ? 'Создан' : 'Перезаписан'} ${rel} (${formatBytes(byteLength(args.content))}).\n\n`
+            + stateOf(rel, args.content, 'Файл как он есть теперь'),
         summary: `${created ? '+' : '~'} ${rel}`,
         changes: [{ op: created ? 'create' : 'overwrite', path: rel }],
     };
@@ -1298,12 +1360,22 @@ async function replaceInFile(args, io) {
     }
     if (count === 0) {
         const normalizedCount = text.replaceAll('\r\n', '\n').split(args.search.replaceAll('\r\n', '\n')).length - 1;
-        throw new Error(normalizedCount > 0
-            ? 'Фрагмент не найден из-за различий переводов строк (CRLF/LF); прочитайте файл заново и используйте точный текст.'
-            : 'Фрагмент search не найден в файле; прочитайте файл и укажите точный уникальный текст.');
+        // **Что там.** Фрагмент не нашёлся — и модель знает это только потому, что дом
+        // показал ей файл: без этого она читает файл снова.
+        return {
+            error: normalizedCount > 0
+                ? 'Фрагмент не найден из-за различий переводов строк (CRLF/LF); прочитайте файл заново и используйте точный текст.'
+                : 'Фрагмент search не найден в файле; прочитайте файл и укажите точный уникальный текст.',
+            output: stateOf(rel, text, 'Файл как он есть'),
+            summary: `! ${rel}`,
+        };
     }
     if (count > 1 && !args.all) {
-        throw new Error(`Фрагмент встречается ${count} раз(а); уточните контекст или укажите all=true.`);
+        return {
+            error: `Фрагмент встречается ${count} раз(а); уточните контекст или укажите all=true.`,
+            output: stateOf(rel, text, 'Файл как он есть'),
+            summary: `! ${rel}`,
+        };
     }
     const updated = args.all ? text.split(args.search).join(args.replacement) : text.replace(args.search, () => args.replacement);
     if (byteLength(updated) > WRITE_LIMIT) {
@@ -1312,8 +1384,11 @@ async function replaceInFile(args, io) {
     await io.writeFile(abs, updated);
     // The file changed: the memory of it is stale.
     io.readMemory?.delete(rel);
+    // **Что стало.** Кусок — вокруг изменённого места: модель видит правку и её
+    // окружение, и правит дальше без чтения.
     return {
-        output: `Изменён ${rel}: замен ${args.all ? count : 1}.`,
+        output: `Изменён ${rel}: замен ${args.all ? count : 1}.\n\n`
+            + stateOf(rel, updated, 'Файл как он есть теперь', { anchor: args.replacement }),
         summary: `~ ${rel}`,
         changes: [{ op: 'edit', path: rel }],
     };

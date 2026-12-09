@@ -411,7 +411,14 @@ export function claimFrames(runs) {
 export function toolResultFrame(requestId, result) {
     const error = result && typeof result.error === 'string' ? result.error.trim() : '';
     if (!result || error) {
-        return { type: 'tool.result', requestId, error: error || 'Ошибка инструмента.' };
+        const frame = { type: 'tool.result', requestId, error: error || 'Ошибка инструмента.' };
+        // **Провал инструмента — с его выводом.** Инструмент, который не смог записать
+        // файл, знает, что в файле: его вывод несёт это знание модели, и она правит
+        // дальше без чтения. Без вывода провал — это только «не вышло».
+        if (typeof result?.output === 'string' && result.output.trim()) {
+            frame.output = result.output;
+        }
+        return frame;
     }
     const frame = {
         type: 'tool.result',
