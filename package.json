@@ -953,5 +953,8 @@
         "esbuild@0.25.12": true,
         "esbuild@0.28.2": true,
         "keytar@7.9.0": true
+    },
+    "dependencies": {
+        "highlight.js": "^11.12.0"
     }
 }

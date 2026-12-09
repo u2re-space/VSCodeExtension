@@ -47,7 +47,12 @@ const ANSWER = [
     '> цитата',
     '',
     '```js',
-    'const a = 1;',
+    'const a = 1; // the number',
+    'const s = "the string";',
+    '```',
+    '',
+    '```css',
+    '.clock { color: red; }',
     '```',
     '',
     '| колонка | другая |',
@@ -109,6 +114,10 @@ setTimeout(() => {
         post({ type: 'text', text: piece });
     }
     post({ type: 'textDone', text: answer });
+    // The thinking of the model: it is shown as the markdown of it.
+    post({ type: 'reasoning', phase: 'start', text: 'План: **посмотреть** код.\\n\\n\`\`\`js\\nconst a = 1;\\n\`\`\`' });
+    post({ type: 'reasoning', phase: 'delta', text: '\\nЕщё одна строка.' });
+    post({ type: 'reasoningDone', text: 'План: **посмотреть** код.' });
     // And the answer that must not survive.
     post({ type: 'text', text: evil });
     post({ type: 'textDone', text: evil });
@@ -198,10 +207,31 @@ try {
             listItems: log.querySelectorAll('li').length,
             quotes: log.querySelectorAll('blockquote').length,
             codeBlocks: log.querySelectorAll('pre').length,
+            // The highlighting of the code: the words of the language have the classes of
+            // the highlighter, and the colours of them are the colours of the theme.
+            highlighted: log.querySelectorAll('pre code .hljs-keyword, pre code .hljs-string, pre code .hljs-title').length,
+            highlightedBlocks: Array.from(log.querySelectorAll('pre code')).filter((code) => code.querySelector('.hljs-keyword, .hljs-string, .hljs-title, .hljs-attribute, .hljs-selector-tag')).length,
+            keywordColour: (() => {
+                const node = log.querySelector('pre code .hljs-keyword');
+                return node ? getComputedStyle(node).color : '';
+            })(),
+            stringColour: (() => {
+                const node = log.querySelector('pre code .hljs-string');
+                return node ? getComputedStyle(node).color : '';
+            })(),
             inlineCode: log.querySelectorAll('code').length,
             tables: log.querySelectorAll('table').length,
             links: log.querySelectorAll('a').length,
             strong: log.querySelectorAll('strong').length,
+            // The thinking of the model: the block of it, the markdown of it and the
+            // colours of the code in it.
+            reasoningBlocks: log.querySelectorAll('.agent-reasoning').length,
+            reasoningMarkdown: log.querySelectorAll('.agent-reasoning-body strong, .agent-reasoning-body h1, .agent-reasoning-body li').length,
+            reasoningCode: log.querySelectorAll('.agent-reasoning-body pre code .hljs-keyword').length,
+            reasoningCodeColour: (() => {
+                const node = log.querySelector('.agent-reasoning-body pre code .hljs-keyword');
+                return node ? getComputedStyle(node).color : '';
+            })(),
             // The safety of the page.
             pwned: Boolean(window.__pwned),
             scripts: log.querySelectorAll('script').length,
@@ -226,6 +256,16 @@ try {
     console.log('the tables     :', results.tables);
     console.log('the links      :', results.links);
     console.log('the bold       :', results.strong);
+    console.log('---- the highlighting ----');
+    console.log('the words of the code:', results.highlighted);
+    console.log('the blocks with the colours:', results.highlightedBlocks, 'of', results.codeBlocks);
+    console.log('the colour of the keyword:', results.keywordColour);
+    console.log('the colour of the string:', results.stringColour);
+    console.log('---- the thinking of the model ----');
+    console.log('the blocks of it:', results.reasoningBlocks);
+    console.log('the markdown of it:', results.reasoningMarkdown);
+    console.log('the words of the code in it:', results.reasoningCode);
+    console.log('the colour of the keyword in it:', results.reasoningCodeColour);
     console.log('---- the safety ----');
     console.log('the script ran :', results.pwned);
     console.log('the scripts in the log:', results.scripts);
@@ -240,6 +280,18 @@ try {
         && results.tables >= 1
         && results.links >= 1
         && results.strong >= 1
+        // The highlighting of the code: the words of the language have their classes
+        // and their colours.
+        && results.highlighted >= 2
+        && results.highlightedBlocks >= 2
+        && Boolean(results.keywordColour)
+        && Boolean(results.stringColour)
+        // The thinking of the model: the block of it, the markdown of it and the code
+        // in it with its colours.
+        && results.reasoningBlocks >= 1
+        && results.reasoningMarkdown >= 1
+        && results.reasoningCode >= 1
+        && Boolean(results.reasoningCodeColour)
         // The safety of the page: nothing of the model may run.
         && results.pwned === false
         && results.scripts === 0

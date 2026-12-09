@@ -127,6 +127,23 @@
     --warning: var(--vscode-editorWarning-foreground, #cca700);
     --error: var(--vscode-editorError-foreground, #f14c4c);
     --code-bg: var(--vscode-textCodeBlock-background, rgba(255, 255, 255, 0.04));
+    /* The colours of the code: the tokens of the editor itself, so the code of the
+       answer looks like the code of the editor — in every theme. */
+    --code-keyword: var(--vscode-editorKeyword-foreground, #569cd6);
+    --code-string: var(--vscode-editorString-foreground, #ce9178);
+    --code-number: var(--vscode-editorNumber-foreground, #b5cea8);
+    --code-comment: var(--vscode-editorComment-foreground, #6a9955);
+    --code-function: var(--vscode-editorFunction-foreground, #dcdcaa);
+    --code-type: var(--vscode-editorType-foreground, #4ec9b0);
+    --code-variable: var(--vscode-editorVariable-foreground, #9cdcfe);
+    --code-operator: var(--vscode-editorOperator-foreground, #d4d4d4);
+    --code-tag: var(--vscode-editorTag-foreground, #569cd6);
+    --code-attr: var(--vscode-editorAttribute-foreground, #9cdcfe);
+    --code-literal: var(--vscode-editorConstant-foreground, #4fc1ff);
+    --code-regexp: var(--vscode-editorRegexp-foreground, #d16969);
+    --code-symbol: var(--vscode-editorSymbol-foreground, #dcdcaa);
+    --code-meta: var(--vscode-editorMeta-foreground, #6a9955);
+    --code-builtin: var(--vscode-editorBuiltin-foreground, #4ec9b0);
     --font-family: var(--vscode-font-family);
     --font-size: var(--vscode-font-size);
 }
@@ -1004,6 +1021,75 @@ body.agent-body input {
     font-size: 0.92em;
 }
 
+/*
+ * The colours of the code.
+ *
+ * The highlighter marks the words of the language with the classes of it, and the
+ * classes take the **tokens of the editor** — so the code of the answer looks like the
+ * code of the editor, in every theme, without a theme of its own.
+ */
+.hljs { color: var(--foreground); background: none; }
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-doctag,
+.hljs-name { color: var(--code-keyword); }
+
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-attribute,
+.hljs-meta .hljs-string { color: var(--code-string); }
+
+.hljs-number,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-tag .hljs-attr,
+.hljs-selector-attr,
+.hljs-selector-pseudo { color: var(--code-number); }
+
+.hljs-comment,
+.hljs-quote,
+.hljs-deletion,
+.hljs-doctag,
+.hljs-meta { color: var(--code-comment); font-style: italic; }
+
+.hljs-title,
+.hljs-section,
+.hljs-title.function_ { color: var(--code-function); }
+
+.hljs-type,
+.hljs-class .hljs-title,
+.hljs-built_in,
+.hljs-selector-class { color: var(--code-type); }
+
+.hljs-variable,
+.hljs-template-variable,
+.hljs-params,
+.hljs-property,
+.hljs-attr,
+.hljs-selector-attr { color: var(--code-variable); }
+
+.hljs-operator,
+.hljs-punctuation { color: var(--code-operator); }
+
+.hljs-tag { color: var(--code-tag); }
+
+.hljs-attr,
+.hljs-attribute { color: var(--code-attr); }
+
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link { color: var(--code-symbol); }
+
+.hljs-meta,
+.hljs-meta-keyword,
+.hljs-meta-string { color: var(--code-meta); }
+
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }
+
 .agent-msg table {
     margin: 0.5em 0;
     border-collapse: collapse;
@@ -1050,6 +1136,103 @@ body.agent-body input {
 .agent-msg[data-role="agent"] {
     align-self: flex-start;
     max-inline-size: 100%;
+}
+
+/*
+ * The thinking of the model.
+ *
+ * The thinking is long, and the user wants the answer — so the block is **folded**: one
+ * line that opens on a click. The markdown of the thinking is the markdown of a
+ * document: the lists, the code and the quotes are the way the model thinks.
+ */
+.agent-reasoning {
+    align-self: flex-start;
+    max-inline-size: 100%;
+    inline-size: 100%;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    background: color-mix(in srgb, var(--highlight) 45%, transparent);
+    overflow: hidden;
+}
+
+.agent-reasoning-head {
+    cursor: pointer;
+    user-select: none;
+    padding: 0.35rem 0.6rem;
+    font-size: 0.82em;
+    opacity: 0.7;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.agent-reasoning-head::-webkit-details-marker {
+    display: none;
+}
+
+.agent-reasoning-head::before {
+    content: "▸";
+    font-size: 0.9em;
+    transition: transform 0.12s ease;
+}
+
+.agent-reasoning[open] .agent-reasoning-head::before {
+    transform: rotate(90deg);
+}
+
+.agent-reasoning-body {
+    padding: 0.15rem 0.7rem 0.6rem;
+    font-size: 0.9em;
+    opacity: 0.82;
+    line-height: 1.5;
+    border-block-start: 1px solid var(--border);
+    max-block-size: 22rem;
+    overflow-y: auto;
+}
+
+/* The markdown of the thinking: the same rules as the markdown of the answer. */
+.agent-reasoning-body > :first-child { margin-block-start: 0; }
+.agent-reasoning-body > :last-child { margin-block-end: 0; }
+.agent-reasoning-body p { margin: 0.35em 0; }
+.agent-reasoning-body ul,
+.agent-reasoning-body ol { margin: 0.35em 0; padding-inline-start: 1.4em; }
+.agent-reasoning-body li { margin: 0.1em 0; }
+.agent-reasoning-body code {
+    font-family: "Fira Code", "Consolas", monospace;
+    font-size: 0.94em;
+    background: var(--highlight);
+    border-radius: 0.25rem;
+    padding: 0.05em 0.3em;
+}
+.agent-reasoning-body pre {
+    margin: 0.4em 0;
+    padding: 0.45rem 0.55rem;
+    background: var(--highlight);
+    border-radius: 0.35rem;
+    overflow-x: auto;
+    font-size: 0.92em;
+    line-height: 1.45;
+}
+.agent-reasoning-body pre code {
+    background: none;
+    padding: 0;
+}.agent-reasoning-body blockquote {
+    margin: 0.4em 0;
+    padding-inline-start: 0.7em;
+    border-inline-start: 2px solid var(--border);
+    opacity: 0.85;
+}
+.agent-reasoning-body table {
+    border-collapse: collapse;
+    margin: 0.4em 0;
+    font-size: 0.95em;
+}
+.agent-reasoning-body th,
+.agent-reasoning-body td {
+    border: 1px solid var(--border);
+    padding: 0.2em 0.45em;
+    text-align: start;
 }
 
 /* A line of the log: a warning, an error, the usage of the tokens. */

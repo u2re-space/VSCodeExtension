@@ -766,7 +766,19 @@ export function panelMessageFromEvent(event) {
         return { type: 'log', level: 'info', text: parts.join(' · ') };
     }
     if (event.type === 'reasoning.delta' || event.type === 'reasoning.start') {
-        return { type: 'status', state: 'ready', detail: 'думает…' };
+        // The **thinking** of the model: it is the text of it, and the panel shows it as
+        // the markdown of it. The old answer was the status «думает…» — and the words
+        // of the thinking were lost.
+        return {
+            type: 'reasoning',
+            phase: event.type === 'reasoning.start' ? 'start' : 'delta',
+            text: String(event.text ?? event.delta ?? ''),
+            summary: typeof event.summary === 'string' ? event.summary : '',
+        };
+    }
+    if (event.type === 'reasoning.done') {
+        // The thinking of the turn is over: the whole of it is rendered as markdown.
+        return { type: 'reasoningDone', text: String(event.text ?? '') };
     }
     if (event.type === 'image.progress') {
         return { type: 'status', state: 'ready', detail: 'генерирует изображение…' };

@@ -37,6 +37,8 @@ const state = {
     tools: new Map(),
     /** The text of the answer of the agent, that is still coming. */
     answer: null,
+    /** The thinking of the model of the turn: the block, its body and the raw text. */
+    reasoning: null,
     /** The attachments of the question: the files the user attached. */
     attachments: [],
     /** The models of the house: the agent and the completion. */
@@ -189,6 +191,52 @@ const answerDone = () => {
     }
     const raw = String(state.answer.dataset.raw ?? '');
     state.answer.innerHTML = renderMarkdown(raw);
+    scrollDown();
+};
+
+/**
+ * The thinking of the model.
+ *
+ * The thinking comes in pieces, and the markdown of a piece is not the markdown of the
+ * whole — so the pieces are shown as they come, and the whole of it is rendered as the
+ * markdown of it when the turn is over.
+ *
+ * The block is **folded**: the thinking is long, and the user wants the answer — so the
+ * thinking is one line that opens on a click.
+ *
+ * @param {string} text the piece of the thinking
+ * @param {string} phase `start` or `delta`
+ * @returns {void}
+ */
+const reasoningText = (text, phase) => {
+    clearEmpty();
+    if (!state.reasoning) {
+        const box = document.createElement('details');
+        box.className = 'agent-reasoning';
+        const summary = document.createElement('summary');
+        summary.className = 'agent-reasoning-head';
+        summary.textContent = 'Рассуждение модели';
+        const body = document.createElement('div');
+        body.className = 'agent-reasoning-body';
+        box.append(summary, body);
+        dom.log.appendChild(box);
+        state.reasoning = { box, body, raw: '' };
+    }
+    if (phase === 'start') {
+        state.reasoning.raw = '';
+    }
+    state.reasoning.raw += String(text ?? '');
+    // The pieces are the text: the markdown of a cut list is not a list.
+    state.reasoning.body.textContent = state.reasoning.raw;
+    scrollDown();
+};
+
+/** The thinking of the turn is over: the whole of it is rendered as markdown. */
+const reasoningDone = () => {
+    if (!state.reasoning) {
+        return;
+    }
+    state.reasoning.body.innerHTML = renderMarkdown(state.reasoning.raw);
     scrollDown();
 };
 
@@ -733,6 +781,15 @@ window.addEventListener('message', (event) => {
     if (message_.type === 'textDone') {
         // The answer is over: the whole of it is rendered as markdown.
         answerDone();
+        return;
+    }
+    if (message_.type === 'reasoning') {
+        // The thinking of the model: it is shown as the markdown of it, folded.
+        reasoningText(message_.text, message_.phase === 'start' ? 'start' : 'delta');
+        return;
+    }
+    if (message_.type === 'reasoningDone') {
+        reasoningDone();
         return;
     }
     if (message_.type === 'user') {

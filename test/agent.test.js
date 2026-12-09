@@ -509,10 +509,17 @@ suite('agent protocol', () => {
         assert.strictEqual(acceptCompletion('2', { type: 'completion', id: '2', text: '' }), null);
     });
 
-    test('maps stream events and drops reasoning from the log', () => {
+    test('maps stream events and keeps the thinking of the model', () => {
         assert.deepStrictEqual(panelMessageFromEvent({ type: 'text.delta', text: 'hi' }), { type: 'text', text: 'hi' });
-        assert.strictEqual(panelMessageFromEvent({ type: 'reasoning.delta', text: 'secret' }).type, 'status');
-        assert.notStrictEqual(panelMessageFromEvent({ type: 'reasoning.delta', text: 'secret' }).type, 'log');
+        // The thinking of the model is **shown**: it is the text of it, and the panel
+        // renders it as the markdown of it.
+        const thinking = panelMessageFromEvent({ type: 'reasoning.delta', text: 'the plan' });
+        assert.strictEqual(thinking.type, 'reasoning');
+        assert.strictEqual(thinking.phase, 'delta');
+        assert.strictEqual(thinking.text, 'the plan');
+        // The end of the thinking: the whole of it is rendered as markdown.
+        const done = panelMessageFromEvent({ type: 'reasoning.done', text: 'the plan' });
+        assert.strictEqual(done.type, 'reasoningDone');
         assert.deepStrictEqual(panelMessageFromEvent({ type: 'processing.held', tools: ['read_file', 'write_file'] }), {
             type: 'log', level: 'info', text: 'редактор выполняет: read_file, write_file',
         });
