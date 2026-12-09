@@ -174,6 +174,21 @@ project better than the house does. The setting of `0` leaves the budget of the 
 it is, and `120` gives the work of the project a hundred and twenty turns (the ceiling
 of the server is 200).
 
+#### The work continues from where it stopped
+
+A run that stopped at the limit of the turns **keeps its conversation** — the words of
+the user, the answers of the model and the calls of the tools. So the question that
+continues the work continues the run, and the model sees what it has already done:
+
+| | |
+|---|---|
+| The first run | reads the file, hits the limit |
+| «Продолжи» | answers from the conversation — **without reading the file again** |
+
+The editor reads the intent of the question (`продолжи`, `давай дальше`, `continue`) and
+names the run to continue. A new work — «сделай меню-боковушку» — is not a
+continuation: it starts a new run.
+
 ### The question of the rights
 
 The server of the 0.3.0 trusts the holder of a tool: it asks the user only when the
