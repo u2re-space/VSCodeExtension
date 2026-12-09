@@ -13,7 +13,11 @@
  * It is the proof that the whole chain lives: the model, the tools, the files of the
  * project and the answer that comes back.
  *
- *   node scripts/check-live-task.mjs <url> <token> <folder> [task]
+ * **The check never blocks.** У него есть потолок времени: когда он истёк, проверка
+ * обрывается на корню — говорит, что она видела, и выходит. Отладка, которая ждёт
+ * вечно, в этом поколении систем невозможна: она прячет причину под ожиданием.
+ *
+ *   node scripts/check-live-task.mjs <url> <token> <folder> [task] [seconds]
  */
 import { createBus } from '../src/agent/bus.mjs';
 import { executeProcessing } from '../src/agent/processing.mjs';
@@ -25,6 +29,8 @@ const url = process.argv[2] || 'ws://127.0.0.1:8765';
 const token = process.argv[3] || '';
 const folder = process.argv[4] || process.cwd();
 const task = process.argv[5] || 'Скажи «готово» и ничего не меняй.';
+/** The potolok of the check: the check aborts itself, it does not wait. */
+const budgetMs = Math.max(10, Number(process.argv[6]) || 180) * 1000;
 
 const messages = [];
 const statuses = [];
@@ -123,7 +129,7 @@ function diskIo(root) {
          */
         async spawn({ commandLine }, { cwd, timeoutMs, signal }) {
             return await new Promise((resolve) => {
-                const started = Date.now();
+                const began = Date.now();
                 const child = spawn(commandLine, {
                     cwd,
                     shell: true,
@@ -143,55 +149,28 @@ function diskIo(root) {
                 child.stderr?.on('data', (chunk) => {
                     stderr += String(chunk);
                 });
-                child.on('error', (error) => {
+                const done = (exitCode, error) => {
                     clearTimeout(timer);
                     resolve({
-                        exitCode: null,
+                        exitCode,
                         stdout,
                         stderr,
-                        error: error?.message ?? String(error),
-                        durationMs: Date.now() - started,
+                        error,
+                        durationMs: Date.now() - began,
                         timedOut,
                         cancelled: Boolean(signal?.aborted),
                         truncated: false,
                     });
-                });
-                child.on('close', (code) => {
-                    clearTimeout(timer);
-                    resolve({
-                        exitCode: code,
-                        stdout,
-                        stderr,
-                        error: null,
-                        durationMs: Date.now() - started,
-                        timedOut,
-                        cancelled: Boolean(signal?.aborted),
-                        truncated: false,
-                    });
-                });
+                };
+                child.on('error', (error) => done(null, error?.message ?? String(error)));
+                child.on('close', (code) => done(code, null));
             });
         },
     };
 }
 
-/**
- * The socket of the bus, with the trace of its life: the close of it — код и причина —
- * говорит, кто разорвал связь.
- */
-class TracedSocket extends globalThis.WebSocket {
-    constructor(url, protocols) {
-        super(url, protocols);
-        this.addEventListener('close', (event) => {
-            console.log(`    the socket closed: code=${event.code} reason=${event.reason} clean=${event.wasClean}`);
-        });
-        this.addEventListener('error', () => {
-            console.log('    the socket failed');
-        });
-    }
-}
-
 const bus = createBus({
-    WebSocketImpl: TracedSocket,
+    WebSocketImpl: globalThis.WebSocket,
     shell: 'powershell',
     onToolRequest: async (frame, cwd, signal) => {
         const root = typeof cwd === 'string' && cwd.trim() ? cwd : folder;
@@ -213,7 +192,7 @@ const bus = createBus({
  * @param {number} [timeoutMs]
  * @returns {Promise<boolean>}
  */
-const until = async (check, timeoutMs = 900_000) => {
+const until = async (check, timeoutMs = budgetMs) => {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
         if (check()) {
@@ -224,6 +203,11 @@ const until = async (check, timeoutMs = 900_000) => {
     return false;
 };
 
+/**
+ * The failure of the check: он говорит, что сломалось, и не молчит.
+ * @param {string} message
+ * @returns {void}
+ */
 const fail = (message) => {
     console.error(`FAIL: ${message}`);
     bus.close();
@@ -231,10 +215,8 @@ const fail = (message) => {
     process.exitCode = 1;
 };
 
-bus.connect({ url, token });
-
 /**
- * The failure of the check: он говорит, что сломалось, и не молчит.
+ * The failure of the check with the trace of it: что он видел.
  * @param {unknown} error
  * @returns {void}
  */
@@ -245,14 +227,23 @@ const crash = (error) => {
     process.exitCode = 1;
 };
 
+// The potolok of the check: он обрывает проверку, а не ждёт её.
+const guard = setTimeout(() => {
+    console.error(`FAIL: the check did not finish in ${Math.round(budgetMs / 1000)} s.`);
+    console.error('the statuses:', JSON.stringify(statuses.slice(-4)));
+    console.error('the messages:', JSON.stringify(messages.slice(-4)).slice(0, 800));
+    bus.close();
+    process.exit(1);
+}, budgetMs);
+
 try {
     if (!await until(() => statuses.some((status) => status.state === 'ready'), 15_000)) {
-        fail(`the server did not answer the greeting: ${JSON.stringify(statuses)}`);
+        fail(`the server did not answer the greeting: ${JSON.stringify(statuses.slice(-4))}`);
+    } else {
+        console.log('ok  the greeting is answered');
     }
-    console.log('ok  the greeting is answered');
 
     // The run of the task.
-    console.log('---- the submit ----');
     const result = await bus.submit({
         command: 'run',
         prompt: task,
@@ -260,13 +251,11 @@ try {
         approve: 'all',
         maxTurns: 40,
     });
-    console.log('the submit answered:', JSON.stringify(result ?? null).slice(0, 300));
     if (result?.error) {
         fail(`the run did not start: ${result.error}`);
     }
 
-    const ended = messages.find((message) => message.type === 'run.ended');
-    if (!await until(() => messages.some((message) => message.type === 'run.ended'), 600_000)) {
+    if (!await until(() => messages.some((message) => message.type === 'run.ended'))) {
         // The run did not end: the check says what it saw — иначе он молчит.
         console.log('---- the messages ----');
         for (const message of messages.slice(-12)) {
@@ -292,9 +281,11 @@ try {
     if (failed) {
         fail(`the run ended as ${last?.status}`);
     }
+    clearTimeout(guard);
     console.log('ok  the run is over');
     bus.close();
     process.exit(0);
 } catch (error) {
+    clearTimeout(guard);
     crash(error);
 }
