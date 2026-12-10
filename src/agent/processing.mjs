@@ -658,7 +658,7 @@ export function historyLine(command, suppress) {
     return suppress ? ` ${text}` : text;
 }
 
-async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal, suppressHistory = true, visibility = 'show' }) {
+async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal, suppressHistory = true, visibility = 'show', tempEnv = {} }) {
     const started = Date.now();
     const empty = { exitCode: null, timedOut: false, cancelled: false, durationMs: 0, truncated: false, stdout: '', stderr: '', error: null };
     if (signal?.aborted) {
@@ -681,6 +681,9 @@ async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal, supp
             name: 'U2RE Agent',
             cwd: locate(vscode, cwd, cwd),
             isTransient: suppressHistory,
+            // The temp of the house: the shell of the agent writes its temporary files
+            // into the RAM disk of the machine, and the SSD is not worn out by a run.
+            env: tempEnv ?? {},
         });
         terminals.set(key, terminal);
     }
@@ -757,6 +760,11 @@ export function createWorkspaceIo(vscode, root) {
          * so the panel of the terminal stays clean.
          */
         terminalVisibility: 'show',
+        /**
+         * The temp of the house: the names of the environment that the shell of the agent
+         * gets. The RAM disk of the machine, when it has one.
+         */
+        tempEnv: {},
         /**
          * The memory of the files that were read.
          *
@@ -982,6 +990,7 @@ export function createWorkspaceIo(vscode, root) {
             return runInTerminal(vscode, spec.commandLine, {
                 suppressHistory: this.suppressHistory !== false,
                 visibility: this.terminalVisibility ?? 'show',
+                tempEnv: this.tempEnv ?? {},
                 ...options,
             });
         },

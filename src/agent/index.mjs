@@ -1,4 +1,5 @@
 import vscodeAPI from '../imports/api.ts';
+import { tempEnv } from '../fs/ramdisk.ts';
 import { createAcpClient } from './acp.mjs';
 import { ATTACHMENT_LIMIT, readAttachment } from './attachments.mjs';
 import { createApprovalGate } from './approval.mjs';
@@ -495,6 +496,9 @@ export async function agent(context) {
         const io = createWorkspaceIo(vscode, root);
         io.suppressHistory = settingsOf().terminalHistory !== 'persist';
         io.terminalVisibility = settingsOf().terminalVisibility;
+        // The temp of the house: the shell of the agent writes its temporary files into
+        // the RAM disk of the machine.
+        io.tempEnv = tempEnv(settingsOf().tempDir);
         return io;
     };
 
@@ -604,7 +608,10 @@ export async function agent(context) {
         command: settingsOf().command || 'ai-serve',
         args: ['acp'],
         cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd(),
-        env: process.env,
+        // The environment of the machine — the keys of the house live in it, and the temp
+        // of the house is in it too: the agent of the ACP writes its temporary files into
+        // the RAM disk of the machine.
+        env: spawnEnv(process.env, settingsOf()),
         // The file system of the editor: the agent asks the **client** for the file, so
         // the model sees the unsaved buffer and not the file on the disk.
         readTextFile: async (path) => {
@@ -856,6 +863,9 @@ export async function agent(context) {
         execPath: process.execPath,
         serverPath: vscode.Uri.joinPath(context.extensionUri, 'dist', 'agent-mcp.mjs').fsPath,
         env: process.env,
+        // The temp of the house: the program of MCP writes its temporary files into the
+        // RAM disk of the machine.
+        tempDir: settingsOf().tempDir,
     });
 
     /**

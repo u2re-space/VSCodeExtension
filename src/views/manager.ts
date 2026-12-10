@@ -1,10 +1,11 @@
 //! use only TS types
 import type * as vscode from "vscode";
-import * as fs from "fs";
 import * as path from "path";
 
 //
 import vscodePromise from '../imports/api.ts';
+import { resolveRealPath } from '../fs/realpath.ts';
+import { readTempDir, tempEnv } from '../fs/ramdisk.ts';
 import { getWebviewContent, getMinimalManagerFallbackHtml } from "./webview.ts";
 import { getFilteredActions, getManagerUiConfig, resolveTheme } from "./managerActions.ts";
 
@@ -27,16 +28,9 @@ function isSymbolicLinkType(type: number, symlinkBit = VSCODE_SYMLINK): boolean 
 
 function tryRealpath(fsPath: string, realpathFn?: (p: string) => string): string | undefined {
     if (!fsPath) { return undefined; }
-    try {
-        const fn = realpathFn ?? fs.realpathSync.native ?? fs.realpathSync;
-        return path.resolve(fn(fsPath));
-    } catch {
-        try {
-            return path.resolve(fs.realpathSync(fsPath));
-        } catch {
-            return undefined;
-        }
-    }
+    // The volume answers first — and a RAM disk cannot answer, so the walk of Node.js
+    // answers for it. The path that is not there is not there on any volume.
+    return resolveRealPath(fsPath, realpathFn ? { native: realpathFn } : {});
 }
 
 function pickModuleRel(linkRel: string | null, realRel: string | null): string | null {
@@ -1706,6 +1700,17 @@ function getManagerTerminalHistoryMode(vscodeAPI: any): TerminalHistoryMode {
     return v === 'persist' ? 'persist' : 'suppress';
 }
 
+/**
+ * The temp of the house for the terminal of the manager.
+ *
+ * The commands of the manager are the work of the user, and their temporary files belong
+ * to the RAM disk of the machine — not to the SSD of it.
+ */
+function managerTempEnv(vscodeAPI: any): { TEMP?: string; TMP?: string } {
+    const get = (key: string) => vscodeAPI?.workspace?.getConfiguration?.()?.get?.(key);
+    return tempEnv(readTempDir(get));
+}
+
 /** Best-effort shell family detection for history-suppression preamble. */
 function detectManagerShellFamily(vscodeAPI: any): 'bash' | 'pwsh' {
     if (Boolean(vscodeAPI?.env?.remoteName)) { return 'bash'; }
@@ -1739,7 +1744,13 @@ async function runInTerminal(cmds: string[], cwd: string, longRunning = false, a
     let termObj = entry?.[1];
 
     if (!termObj) {
-        const terminal = vscodeAPI?.window.createTerminal({ cwd, isTransient: suppress });
+        const terminal = vscodeAPI?.window.createTerminal({
+            cwd,
+            isTransient: suppress,
+            // The temp of the house: the commands of the manager write their temporary
+            // files into the RAM disk of the machine.
+            env: managerTempEnv(vscodeAPI),
+        });
         termObj = { terminal, status: longRunning ? 'busy' : 'free', preambleSent: false };
         if (!longRunning) { terminalMap.set(cwd, termObj); }
     } else if (longRunning) {

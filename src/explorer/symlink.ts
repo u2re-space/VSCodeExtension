@@ -5,6 +5,8 @@ import * as fs from "fs";
 
 //
 import vscodePromise from '../imports/api.ts';
+import { resolveRealPathOrSelf } from '../fs/realpath.ts';
+import { readTempDir, tempEnv } from '../fs/ramdisk.ts';
 
 //
 function toFs(p: string): string {
@@ -96,12 +98,15 @@ function pathExistsOrSymlink(p: string): boolean {
     }
 }
 
-function safeRealpathDir(dirFs: string, realpathFn: RealpathFn = fs.realpathSync.native): string {
-    try {
-        return path.resolve(realpathFn(dirFs));
-    } catch {
-        return path.resolve(dirFs);
-    }
+/**
+ * The anchor of a link: the real name of the folder of it.
+ *
+ * The native realpath asks the driver of the volume, and a RAM disk cannot answer — it
+ * says `EISDIR` about a folder that is plainly there. So the walk of Node.js answers
+ * instead, and the folder as it is written is the last word.
+ */
+function safeRealpathDir(dirFs: string, realpathFn?: RealpathFn): string {
+    return resolveRealPathOrSelf(dirFs, realpathFn ? { native: realpathFn } : {});
 }
 
 /** Relative symlink target: POSIX-style slashes, `.` when link and target are the same path. */
@@ -301,7 +306,12 @@ function runElevated(vscodeAPI: any, cwd: string, psCmd: string, shCmd: string) 
     } else {
         command = `sudo sh -c ${JSON.stringify(shCmd)}`;
     }
-    const terminal = vscodeAPI.window.createTerminal({ cwd, name: 'Symlink (Elevated)' });
+    const terminal = vscodeAPI.window.createTerminal({
+        cwd,
+        name: 'Symlink (Elevated)',
+        // The temp of the house: the RAM disk of the machine, when it has one.
+        env: tempEnv(readTempDir((key: string) => vscodeAPI.workspace.getConfiguration().get(key))),
+    });
     terminal.show();
     terminal.sendText(command);
     vscodeAPI.window.showInformationMessage('Elevated symlink command sent to terminal.');

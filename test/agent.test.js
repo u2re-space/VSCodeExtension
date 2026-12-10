@@ -1337,6 +1337,17 @@ suite('agent mcp server', () => {
         assert.strictEqual(plain.mcpServers.vscode.command, 'node');
         assert.deepStrictEqual(plain.mcpServers.vscode.env, {});
     });
+
+    test('the program of the server writes its temporary files into the RAM disk', () => {
+        const config = mcpServerConfiguration({
+            execPath: 'C:\\Program Files\\nodejs\\node.exe',
+            serverPath: 'C:\\ext\\dist\\agent-mcp.mjs',
+            env: {},
+            tempDir: 'R:\\Temp',
+        });
+        assert.strictEqual(config.mcpServers.vscode.env.TEMP, 'R:\\Temp');
+        assert.strictEqual(config.mcpServers.vscode.env.TMP, 'R:\\Temp');
+    });
 });
 
 suite('agent panel', () => {
@@ -1592,6 +1603,18 @@ suite('agent settings', () => {
         assert.deepStrictEqual(spawnEnv(undefined, { openaiBaseUrl: '', openaiApiKey: '' }), {});
     });
 
+    test('the temp of the house goes into the environment of the server', () => {
+        // The server and everything under it write their temporary files into the RAM
+        // disk of the machine — the SSD of the user is not worn out by a run.
+        const settings = readAgentSettings((key) => (key === 'vext.tempDir' ? 'R:\\Temp' : undefined));
+        assert.strictEqual(settings.tempDir, path.resolve('R:\\Temp'));
+        const env = spawnEnv({ PATH: 'C:\\bin' }, settings);
+        assert.strictEqual(env.TEMP, path.resolve('R:\\Temp'));
+        assert.strictEqual(env.TMP, path.resolve('R:\\Temp'));
+        // The keys of the machine are still there.
+        assert.strictEqual(env.PATH, 'C:\\bin');
+    });
+
     test('an empty completion model falls back to the model of the server', () => {
         const settings = readAgentSettings((key) => (key === 'vext.agent.completion.model' ? '  ' : undefined));
         assert.strictEqual(settings.completionModel, 'deepseek/deepseek-v4.1-flash');
@@ -1646,6 +1669,8 @@ suite('agent settings', () => {
         assert.strictEqual(reconnects(['vext.agent.command']), true);
         assert.strictEqual(reconnects(['vext.agent.launch']), true);
         assert.strictEqual(reconnects(['vext.agent.command']), true);
+        // The temp of the house is the environment of the server: it is a new server.
+        assert.strictEqual(reconnects(['vext.tempDir']), true);
     });
 
     function host() {

@@ -1,3 +1,5 @@
+import { resolveTempDir, tempEnv } from '../fs/ramdisk.ts';
+
 const APPROVE = new Set(['ask', 'read', 'write', 'all']);
 
 const RECONNECT_SECTIONS = [
@@ -8,6 +10,9 @@ const RECONNECT_SECTIONS = [
     'vext.agent.launch',
     'vext.agent.command',
     'vext.agent.server',
+    // The temp of the house is the environment of the server: a new temp is a new
+    // server, or the old one keeps the old folder.
+    'vext.tempDir',
 ];
 
 export function shouldReconnectAgent(affectsConfiguration) {
@@ -82,6 +87,7 @@ export function readAgentSettings(get) {
     const historyValue = get('vext.agent.terminal.history');
     const visibilityValue = get('vext.agent.terminal.visibility');
     const maxTurnsValue = get('vext.agent.maxTurns');
+    const tempDirValue = get('vext.tempDir');
     // The budget of the turns of a run. Zero means the budget of the mode of the panel
     // (`ask` — 8, `plan` — 12, `code` and `auto` — 40, `chat` — 4); a bigger number is
     // the budget itself — the work of a big project needs more turns.
@@ -119,6 +125,10 @@ export function readAgentSettings(get) {
         terminalVisibility: ['show', 'hide', 'close'].includes(visibilityValue) ? visibilityValue : 'show',
         // The multiplier of the budget of the turns of the run.
         maxTurns,
+        // The temp of the house: the RAM disk of the machine, when it has one. The
+        // server and everything under it write their temporary files there, and the disk
+        // of the system is not touched.
+        tempDir: resolveTempDir(tempDirValue),
     };
 }
 
@@ -225,6 +235,10 @@ export function budgetOfTurns(turns, setting) {
  * `vext.agent.openaiApiKey` are the answer of the user, and they are put into the
  * environment of the server.
  *
+ * The **temp of the house** goes there too: the server and everything under it write
+ * their temporary files into the RAM disk of the machine, and the SSD of the user is not
+ * worn out by a run.
+ *
  * @param {object} baseEnv the environment of the machine
  * @param {object} settings
  * @returns {object}
@@ -237,5 +251,5 @@ export function spawnEnv(baseEnv, settings) {
     if (settings.openaiApiKey) {
         env.OPENAI_API_KEY = settings.openaiApiKey;
     }
-    return env;
+    return { ...env, ...tempEnv(settings.tempDir) };
 }

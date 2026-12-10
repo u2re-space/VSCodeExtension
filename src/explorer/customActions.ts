@@ -3,6 +3,7 @@ import type * as vscode from "vscode";
 import * as path from "path";
 
 import vscodePromise from "../imports/api.ts";
+import { readTempDir, tempEnv } from "../fs/ramdisk.ts";
 
 type ActionRuntime = "auto" | "bash" | "pwsh" | "ssh" | "node" | "deno" | "js";
 
@@ -219,7 +220,12 @@ async function runAction(index: (typeof ACTION_IDS)[number], uri?: vscode.Uri): 
     const terminal = vscodeAPI.window.createTerminal({
         name: config.title?.trim() || `Custom Action ${index}`,
         cwd,
-        env: config.env
+        // The temp of the house: the RAM disk of the machine, when it has one. The
+        // environment of the action is the answer of the user, and it wins.
+        env: {
+            ...tempEnv(readTempDir((key: string) => vscodeAPI.workspace.getConfiguration().get(key))),
+            ...(config.env ?? {}),
+        }
     });
 
     const openTerminal = config.openTerminal !== false;

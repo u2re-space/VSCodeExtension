@@ -25,6 +25,8 @@ Do not start with repo-wide Grep. Open one row, then search inside that file.
 | Panel styles / themes | `icons/webview.css` |
 | Panel preview harness | `scripts/preview-agent.mjs` |
 | Symlink / relink | `src/explorer/symlink.ts` |
+| The real name of a path (RAM disk, share) | `src/fs/realpath.ts` |
+| The temp of the house (the RAM disk) | `src/fs/ramdisk.ts` |
 | Custom explorer actions | `src/explorer/customActions.ts` |
 | HTML ↔ Markdown | `src/editor/markdown.ts` |
 | MathML ↔ LaTeX | `src/editor/mathcopy.ts` |
@@ -37,6 +39,6 @@ Do not start with repo-wide Grep. Open one row, then search inside that file.
 | Tests | `test/extension.test.js`, `test/symlink.test.js` |
 | Host extension cache | `scripts/clean-extension-cache.mjs` |
 
-Aliases: scan/modules → `manager.ts`; GPT → `src/web/webview.mjs`; junction → `symlink.ts`; katex → `mathcopy.ts`; turndown → `markdown.ts`; undo → `states.ts`; bus → `agent/protocol.mjs`; completion → `agent/complete.mjs`.
+Aliases: scan/modules → `manager.ts`; GPT → `src/web/webview.mjs`; junction → `symlink.ts`; katex → `mathcopy.ts`; turndown → `markdown.ts`; undo → `states.ts`; bus → `agent/protocol.mjs`; completion → `agent/complete.mjs`; realpath → `src/fs/realpath.ts`; ramdisk/temp → `src/fs/ramdisk.ts`.
 
 Exports, commands, persist keys: `.cursor/maps/src.md`.

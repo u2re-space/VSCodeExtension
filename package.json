@@ -208,6 +208,11 @@
         "configuration": {
             "title": "VEXT Settings",
             "properties": {
+                "vext.tempDir": {
+                    "type": "string",
+                    "default": "",
+                    "markdownDescription": "The temp of the house: the folder that the processes of the editor use for their temporary files — the server of the agent (`ai-serve`), the agent of the ACP, the program of the stdio server of MCP and the terminals of the editor (the agent, the manager, the actions of the explorer). Empty means the **real RAM disk** of the machine (`R:\\Temp`) when it is there, and the temp of the system otherwise. The folder named here is used as it is — it must exist."
+                },
                 "vext.managerView.theme": {
                     "type": "string",
                     "enum": [

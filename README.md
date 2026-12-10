@@ -273,6 +273,27 @@ The token of the bus is the other half of it: the port of the setting may point 
 the token and the address come from the same place — or the server answers
 `Неверный токен.`
 
+### The temp of the house and the RAM disk
+
+The work of a run must not wait for the disk, and it must not spoil the SSD either. So
+the temp of the house is the **real RAM disk** of the machine — `R:\Temp` — when the
+machine has one, and the temp of the system when it has not.
+
+The editor puts `TEMP` and `TMP` into every child of it: the server of the bus
+(`ai-serve`), the agent of the ACP, the program of the stdio server of MCP, and the
+terminals of the editor — the terminal of the agent, the terminal of the manager and the
+terminals of the actions of the explorer. The setting `vext.tempDir` names the folder
+when the machine has no RAM disk, or when the user wants another one; the folder is used
+as it is named, and it must exist.
+
+The RAM disk brings a second trouble with it: the native `realpath` of Node.js asks the
+driver of the volume for the identity of the file, and a RAM disk does not know the files
+of the volume the way NTFS knows them — it answers `EISDIR` about a file that is plainly
+there. The house has one helper for it (`src/fs/realpath.ts`): the native one answers
+first, the walk of Node.js answers for the volume, and the path as it is written is the
+last word. The manager and the links of the explorer use it — a second copy of the
+helper is forbidden.
+
 ### The models and the attachments
 
 The panel shows two pickers — the model of the agent and the model of the completion —
@@ -392,6 +413,7 @@ The memory dies with the run, and the writing of a file makes it stale.
 
 | Setting | Default | What it does |
 |---|---|---|
+| `vext.tempDir` | empty | The temp of the house: the folder of the temporary files of the processes of the editor. Empty takes the **real RAM disk** of the machine (`R:\Temp`) when it is there, and the temp of the system otherwise. |
 | `vext.agent.server` | `auto` | The server to start: `auto` tries `ai-serve` and then `ai`, `ai-serve` starts only the package, `ai` only the monolith. |
 | `vext.agent.command` | empty | The program to start. Empty takes the program of `vext.agent.server`. |
 | `vext.agent.port` | `0` | The port of the bus. `0` takes the port of `serve.json`. |

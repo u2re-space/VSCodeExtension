@@ -12,19 +12,25 @@
  *   Node.js one: the same binary runs a script as Node.js when the environment says so
  *   with `ELECTRON_RUN_AS_NODE`.
  *
- * @depends none
+ *   The **temp of the house** goes into the environment of the program too: it writes its
+ *   temporary files into the RAM disk of the machine, and the SSD of the user is not worn
+ *   out by a run.
+ *
+ * @depends fs/ramdisk
  * @usedBy agent/index
  * @exports mcpServerConfiguration
  * @ai.tags mcp, config, server
  */
 
+import { tempEnv } from '../fs/ramdisk.ts';
+
 /**
  * The configuration of the client of MCP.
  *
- * @param {{ execPath?: string, serverPath?: string, env?: object }} [options]
+ * @param {{ execPath?: string, serverPath?: string, env?: object, tempDir?: string }} [options]
  * @returns {{ mcpServers: { vscode: { command: string, args: string[], env: object } } }}
  */
-export function mcpServerConfiguration({ execPath = '', serverPath = '', env = {} } = {}) {
+export function mcpServerConfiguration({ execPath = '', serverPath = '', env = {}, tempDir = '' } = {}) {
     const binary = String(execPath ?? '').trim();
     const name = binary.replace(/\\/g, '/').split('/').pop() ?? '';
     const isNode = /^node(\.exe)?$/i.test(name);
@@ -40,6 +46,8 @@ export function mcpServerConfiguration({ execPath = '', serverPath = '', env = {
             vars[key] = value;
         }
     }
+    // The temp of the house: the RAM disk of the machine, when it has one.
+    Object.assign(vars, tempEnv(tempDir));
 
     return {
         mcpServers: {
