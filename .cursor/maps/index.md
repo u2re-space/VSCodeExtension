@@ -27,6 +27,7 @@ Do not start with repo-wide Grep. Open one row, then search inside that file.
 | Symlink / relink | `src/explorer/symlink.ts` |
 | The real name of a path (RAM disk, share) | `src/fs/realpath.ts` |
 | The temp of the house (the RAM disk) | `src/fs/ramdisk.ts` |
+| WordPress of the house | `src/views/wordpress.ts` (the extension), `submodules/u2ai-webdev/src/generate/wordpress.js` (the kinds) |
 | Custom explorer actions | `src/explorer/customActions.ts` |
 | HTML ↔ Markdown | `src/editor/markdown.ts` |
 | MathML ↔ LaTeX | `src/editor/mathcopy.ts` |

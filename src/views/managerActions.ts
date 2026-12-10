@@ -30,6 +30,14 @@ export interface ManagerActionDef {
     group: "navigate" | "run" | "build" | "git" | "setup" | "smart";
     icon: string;
     scope: "row" | "bulk";
+    /**
+     * The kinds of the project the action belongs to.
+     *
+     * An action without the list is shown for every project. An action with the list is
+     * shown only for the projects of these kinds — the actions of WordPress mean nothing
+     * for a package of npm.
+     */
+    kinds?: string[];
     primary?: boolean;
     dangerous?: boolean;
     smart?: boolean;
@@ -115,7 +123,12 @@ export const MANAGER_ACTIONS: ManagerActionDef[] = [
     },
     { id: "bulk_build", title: "Build all", group: "build", icon: "package", scope: "bulk", primary: true },
     { id: "bulk_install", title: "Install all", group: "setup", icon: "download-simple", scope: "bulk", primary: true },
-    { id: "bulk_push", title: "Push all", group: "git", icon: "git-commit", scope: "bulk", requiresConfirm: true }
+    { id: "bulk_push", title: "Push all", group: "git", icon: "git-commit", scope: "bulk", requiresConfirm: true },
+    // The actions of WordPress: they mean nothing for a package of npm, and the panel shows
+    // them only for the rows of a project of WordPress.
+    { id: "wp-env", title: "WP env", group: "run", icon: "globe", scope: "row", kinds: ["wordpress"] },
+    { id: "wp-cli", title: "WP-CLI", group: "run", icon: "terminal", scope: "row", kinds: ["wordpress"] },
+    { id: "wp-lint", title: "PHP lint", group: "build", icon: "check-circle", scope: "row", kinds: ["wordpress"] }
 ];
 
 export const getManagerUiConfig = (vscodeAPI: typeof vscode): ManagerUiConfig => {

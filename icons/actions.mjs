@@ -173,16 +173,29 @@ function renderMoreMenu(secondary, moduleName) {
 function asModuleView(m) {
     if (m && typeof m === "object") {
         const p = String(m.path || "./");
-        return { path: p, label: String(m.label || p) };
+        return { path: p, label: String(m.label || p), kind: m.kind ? String(m.kind) : "" };
     }
     const s = String(m || "./");
-    return { path: s, label: s };
+    return { path: s, label: s, kind: "" };
+}
+
+/**
+ * The actions of a row.
+ *
+ * An action without `kinds` belongs to every project. An action with `kinds` belongs to the
+ * projects of these kinds only: the actions of WordPress mean nothing for a package of npm.
+ */
+function actionsForKind(rowActions, kind) {
+    return rowActions.filter((a) => {
+        if (!Array.isArray(a.kinds) || !a.kinds.length) { return true; }
+        return !!kind && a.kinds.includes(kind);
+    });
 }
 
 function renderModules(modules = []) {
     const tbody = document.getElementById("modulesTbody");
     if (!tbody) { return; }
-    const rowActions = getRowActions();
+    const allRowActions = getRowActions();
     const seen = new Set();
     const list = [];
     for (const raw of ["./", ...(modules || [])]) {
@@ -195,7 +208,7 @@ function renderModules(modules = []) {
     }
     tbody.textContent = "";
 
-    for (const { path: m, label } of list) {
+    for (const { path: m, label, kind } of list) {
         const tr = document.createElement("tr");
         tr.tabIndex = 0;
         tr.dataset.module = m;
@@ -215,6 +228,8 @@ function renderModules(modules = []) {
 
         let primary = [];
         let secondary = [];
+
+        const rowActions = actionsForKind(allRowActions, kind);
 
         const explicitPrimary = Array.isArray(uiFlags.primaryActions) && uiFlags.primaryActions.length > 0 ? uiFlags.primaryActions : null;
         const explicitSecondary = Array.isArray(uiFlags.secondaryActions) && uiFlags.secondaryActions.length > 0 ? uiFlags.secondaryActions : null;

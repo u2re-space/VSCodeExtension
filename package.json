@@ -900,6 +900,14 @@
             {
                 "command": "vext.agent.theme",
                 "title": "Universal AI: Toggle the theme of the agent panel"
+            },
+            {
+                "command": "vext.wordpress.installSkills",
+                "title": "WordPress: Install the official agent skills"
+            },
+            {
+                "command": "vext.wordpress.setupMcp",
+                "title": "WordPress: Set up the MCP of a live site"
             }
         ]
     },

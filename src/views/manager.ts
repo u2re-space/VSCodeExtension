@@ -8,6 +8,7 @@ import { resolveRealPath } from '../fs/realpath.ts';
 import { readTempDir, tempEnv } from '../fs/ramdisk.ts';
 import { getWebviewContent, getMinimalManagerFallbackHtml } from "./webview.ts";
 import { getFilteredActions, getManagerUiConfig, resolveTheme } from "./managerActions.ts";
+import { detectWordPress, projectHasFile, wordpressCommands, WORDPRESS_MARKER } from "./wordpress.ts";
 
 /** vscode.FileType bitmask: Directory=2, File=1, SymbolicLink=64 */
 const VSCODE_FILE = 1;
@@ -99,7 +100,7 @@ function tryRealpathForUri(uri: vscode.Uri | undefined): string | undefined {
     return tryRealpath(uri.fsPath);
 }
 
-type ModuleView = { path: string; label: string };
+type ModuleView = { path: string; label: string; kind?: string };
 
 //
 const inWatch = new Set<(force?: boolean) => void>();
@@ -243,6 +244,15 @@ const PERSIST_KEY = 'vext.managerModulesCacheV2';
 const FIND_EXCLUDE = '**/{node_modules,dist,out,build,coverage,target,.git,.turbo,.next,.nuxt,.cache,vendor,__pycache__,.pnpm-store,.vscode-test,.yarn}/**';
 
 const FIND_PACKAGE_JSON = '**/package.json';
+
+/**
+ * The markers of WordPress.
+ *
+ * A theme has no manifest of npm, a plugin has none either, and a block has a manifest of
+ * npm but not the name of the house. The search of the editor finds them by their own
+ * markers: the `style.css` of a theme and the `block.json` of a block.
+ */
+const FIND_WORDPRESS = '**/{style.css,block.json}';
 
 /** Shallow readDirectory probes — monorepo roots only */
 const QUICK_PROBE_ROOTS = ['modules/projects', 'modules', 'apps', 'packages', 'externals'];
@@ -392,7 +402,10 @@ async function hasProjectMarker(vscodeAPI: any, dirUri: vscode.Uri): Promise<boo
         );
         // Unreadable (permissions/timeout) directories are kept rather than hidden.
         if (!entries) { return true; }
-        return entries.some(([name]) => name === '.git' || MODULE_MARKERS.has(name));
+        if (entries.some(([name]) => name === '.git' || MODULE_MARKERS.has(name))) { return true; }
+        // A project of WordPress has no manifest of npm: a theme, a plugin and a block are
+        // projects too, and the panel has to show them.
+        return (await detectWordPress(vscodeAPI, dirUri)) !== null;
     } catch (error) {
         return !isMissingFsError(error);
     }
@@ -572,7 +585,7 @@ async function annotateModuleViews(
     if (!wsdUri) {
         return list.map((p) => ({ path: p, label: p }));
     }
-    return list.map((rel) => {
+    return await Promise.all(list.map(async (rel) => {
         if (rel === './' || rel === '.') {
             return { path: './', label: './' };
         }
@@ -583,8 +596,11 @@ async function annotateModuleViews(
         // row of the panel must name a path the user can open.
         const modulePath = pickModuleRelForDisplay(rel, realRel) ?? rel;
         const label = moduleDisplayLabel(modulePath, realFs, wsdUri.fsPath);
-        return { path: modulePath, label };
-    });
+        // The kind of the project: the actions of the row depend on it, and a project of
+        // WordPress gets the actions of WordPress.
+        const wordpress = (await detectWordPress(vscodeAPI, uri)) !== null;
+        return { path: modulePath, label, kind: wordpress ? WORDPRESS_MARKER : undefined };
+    }));
 }
 
 async function loadPersistedModules(extContext: vscode.ExtensionContext, wsdUri: vscode.Uri): Promise<string[] | undefined> {
@@ -850,6 +866,79 @@ async function findModulesByPackageJson(
 }
 
 /**
+ * The projects of WordPress.
+ *
+ * A theme, a plugin and a block are projects, and the panel has to show them: the house
+ * keeps its projects beside the workspace and links to them, and a project of WordPress
+ * has no manifest of npm — the search of the editor would never reach it.
+ *
+ * Two ways to find them: the folders of a site (`wp-content/themes` and
+ * `wp-content/plugins`), and the markers of the projects themselves — the `style.css` of a
+ * theme and the `block.json` of a block. The answer of the markers is checked: a
+ * `style.css` without the header of a theme is a stylesheet of something else.
+ *
+ * @param {ModuleCollector} collector
+ * @param {any} vscodeAPI
+ * @param {vscode.Uri} wsdUri
+ * @param {number} deadlineMs
+ * @param {number} maxResults
+ * @returns {Promise<void>}
+ */
+async function findModulesByWordPress(
+    collector: ModuleCollector,
+    vscodeAPI: any,
+    wsdUri: vscode.Uri,
+    deadlineMs: number,
+    maxResults: number
+): Promise<void> {
+    // The folders of a site: every theme and every plugin of it is a project.
+    for (const rel of ['wp-content/themes', 'wp-content/plugins']) {
+        if (Date.now() >= deadlineMs) { return; }
+        const dirUri = joinModuleUri(vscodeAPI, wsdUri, rel);
+        if (!moduleRelFromUri(wsdUri, dirUri)) { continue; }
+        let entries: [string, number][] = [];
+        try {
+            entries = await vscodeAPI.workspace.fs.readDirectory(dirUri);
+        } catch {
+            continue;
+        }
+        for (const [name, type] of entries) {
+            if (name.startsWith('.') || EXCLUDE_DIRS.has(name)) { continue; }
+            const childUri = vscodeAPI.Uri.joinPath(dirUri, name);
+            if (!(await isDirectoryEntry(vscodeAPI, childUri, type))) { continue; }
+            if (await detectWordPress(vscodeAPI, childUri)) {
+                await collector.addDirUri(childUri);
+            }
+        }
+    }
+
+    if (Date.now() >= deadlineMs) { return; }
+    const remaining = Math.max(400, deadlineMs - Date.now());
+    const source = new vscodeAPI.CancellationTokenSource();
+    const timer = setTimeout(() => source.cancel(), remaining);
+    try {
+        const files = await vscodeAPI.workspace.findFiles(
+            new vscodeAPI.RelativePattern(wsdUri, FIND_WORDPRESS),
+            FIND_EXCLUDE,
+            maxResults,
+            source.token
+        );
+        for (const fileUri of files) {
+            const moduleUri = vscodeAPI.Uri.joinPath(fileUri, '..');
+            if (!moduleRelFromUri(wsdUri, moduleUri)) { continue; }
+            if (await detectWordPress(vscodeAPI, moduleUri)) {
+                await collector.addDirUri(moduleUri);
+            }
+        }
+    } catch {
+        /* cancelled or remote overload */
+    } finally {
+        clearTimeout(timer);
+        source.dispose();
+    }
+}
+
+/**
  * The projects behind the links of the workspace.
  *
  * The search of the editor does **not** go into a folder that is a symbolic link: the
@@ -956,6 +1045,13 @@ async function runModuleScan(
 
         if (collector.toList().length <= 1 && Date.now() < deadlineMs) {
             await findModulesByPackageJson(collector, vscodeAPI, wsdUri, deadlineMs, findMaxResults);
+            await publish();
+        }
+
+        // The projects of WordPress: they have no manifest of npm, and the search of the
+        // editor would never reach them.
+        if (Date.now() < deadlineMs) {
+            await findModulesByWordPress(collector, vscodeAPI, wsdUri, deadlineMs, findMaxResults);
             await publish();
         }
 
@@ -1230,6 +1326,17 @@ async function handleWebviewMessage(
     const modules = await getDirs(extContext, false);
     const modulePath = normalizePath(vscodeAPI, moduleUri);
 
+    // The kind of the project decides the commands of the row: a theme is PHP and composer,
+    // a block is JavaScript and `@wordpress/scripts`, and a package of npm is neither.
+    const wordpressKind = await detectWordPress(vscodeAPI, moduleUri);
+    const wpCommands = wordpressKind
+        ? wordpressCommands(
+            wordpressKind,
+            await projectHasFile(vscodeAPI, moduleUri, "package.json"),
+            await projectHasFile(vscodeAPI, moduleUri, "composer.json")
+        )
+        : null;
+
     // Check for custom command overrides (extended branching)
     const customCommands = uiConfig.commands || {};
     let isOverridden = false;
@@ -1326,7 +1433,10 @@ async function handleWebviewMessage(
         'publish': ['npm run build && npm run publish'],
         'install': getInstallCommands(),
         'audit-fix': ['npm audit fix'],
-        'install-fix': ['npm install -D', 'npm audit fix']
+        'install-fix': ['npm install -D', 'npm audit fix'],
+        // The commands of the project of WordPress win: the build of a block is not the
+        // build of a package of npm, and the dev of a theme is not `npm run dev`.
+        ...(wpCommands ?? {})
     };
 
     //
@@ -1383,6 +1493,33 @@ async function handleWebviewMessage(
         case 'git-reset-dir': {
             if (!(await confirmDangerousAction("Git reset directory"))) { return; }
             runInTerminal([`git reset --hard HEAD`], modulePath);
+        } break;
+        case 'wp-env': {
+            runInTerminal(['wp-env start'], modulePath, false);
+        } break;
+        case 'wp-lint': {
+            const hasComposer = await projectHasFile(vscodeAPI, moduleUri, "composer.json");
+            runInTerminal(
+                hasComposer ? ['composer run lint'] : ['phpcs --standard=WordPress .'],
+                modulePath,
+                false
+            );
+        } break;
+        case 'wp-cli': {
+            const command = await vscodeAPI?.window?.showInputBox?.({
+                prompt: 'WP-CLI command?',
+                value: 'plugin list',
+                placeHolder: 'plugin list'
+            });
+            if (!command) { return; }
+            // The site of `wp-env` lives in the container, and the CLI of the machine knows
+            // nothing about it.
+            const hasEnv = await projectHasFile(vscodeAPI, moduleUri, ".wp-env.json");
+            runInTerminal(
+                [hasEnv ? `wp-env run cli wp ${command}` : `wp ${command}`],
+                modulePath,
+                false
+            );
         } break;
         default:
             runInTerminal(commandMap?.[message.command] || [], modulePath, openInNew?.indexOf?.(message.command) >= 0);
