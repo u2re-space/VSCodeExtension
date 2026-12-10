@@ -206,18 +206,32 @@ export async function installWordPressSkills(): Promise<void> {
 /**
  * The server of MCP of a live WordPress.
  *
- * Two shapes: the Playground (a WordPress in the browser, nothing to install) and the
- * proxy of Automattic (a real site, over HTTP). The proxy is the same program for the
- * remote site and for the site on the machine.
+ * Three shapes:
+ *
+ * - the Playground — a WordPress in the browser, nothing to install;
+ * - **Easy MCP AI over HTTP** — the plugin runs the MCP server inside the site and the
+ *   house talks to it straight, with the token in the header;
+ * - the proxy of Automattic — the same proxy for the remote site and for the site on the
+ *   machine, against the official adapter.
  */
 export function wordpressMcpServer(
-    scenario: "playground" | "remote" | "local",
+    scenario: "playground" | "easy" | "remote" | "local",
     options: { url?: string; username?: string; password?: string; jwt?: string; oauth?: boolean } = {}
-): { name: string; command: string; args: string[]; env?: Record<string, string> } {
+): { name: string; command?: string; args?: string[]; env?: Record<string, string>; url?: string; token?: string } {
     if (scenario === "playground") {
         const args = ["-y", "@wp-playground/mcp"];
         if (options.url) { args.push(`--url=${options.url}`); }
         return { name: "wordpress-playground", command: "npx", args };
+    }
+    if (scenario === "easy") {
+        // The Easy MCP AI plugin runs the MCP server inside the site:
+        // `/wp-json/easy-mcp-ai/v1/mcp`. The house talks to it straight — the transport
+        // of the house speaks the Streamable HTTP and sends the token in the header.
+        const url = String(options.url ?? "").trim()
+            || 'http://localhost:8080/wp-json/easy-mcp-ai/v1/mcp';
+        const entry: { name: string; url: string; token?: string } = { name: "wordpress", url };
+        if (options.password) { entry.token = String(options.password); }
+        return entry;
     }
     const env: Record<string, string> = {};
     const url = String(options.url ?? "").trim();
@@ -251,17 +265,22 @@ export async function setupWordPressMcp(): Promise<void> {
     const picked = await vscodeAPI?.window?.showQuickPick?.(
         [
             {
+                label: "Easy MCP AI (the plugin of the site)",
+                description: "The plugin runs the MCP server inside the site. The house talks to it straight, with the token.",
+                scenario: "easy" as const,
+            },
+            {
                 label: "The Playground (local)",
                 description: "A WordPress in the browser of the user. Nothing to install.",
                 scenario: "playground" as const,
             },
             {
-                label: "The remote site",
+                label: "The remote site (the official adapter)",
                 description: "The proxy of Automattic against a site over the network.",
                 scenario: "remote" as const,
             },
             {
-                label: "The site on this machine",
+                label: "The site on this machine (the official adapter)",
                 description: "The proxy of Automattic against a local WordPress.",
                 scenario: "local" as const,
             },
@@ -282,6 +301,22 @@ export async function setupWordPressMcp(): Promise<void> {
         });
         if (answer === undefined) { return; }
         url = String(answer ?? "").trim();
+    } else if (picked.scenario === "easy") {
+        const endpoint = await vscodeAPI?.window?.showInputBox?.({
+            prompt: "The URL of the MCP of the site",
+            value: "http://localhost:8080/wp-json/easy-mcp-ai/v1/mcp",
+            placeHolder: "http://localhost:8080/wp-json/easy-mcp-ai/v1/mcp",
+        });
+        if (endpoint === undefined) { return; }
+        url = String(endpoint).trim();
+        // The token of the API: Easy MCP AI → Connections → API tokens. It is shown once.
+        const token = await vscodeAPI?.window?.showInputBox?.({
+            prompt: "The API token of the site (Easy MCP AI → Connections → API tokens)",
+            password: true,
+            placeHolder: "the token is shown only once",
+        });
+        if (!token) { return; }
+        password = String(token);
     } else {
         const endpoint = await vscodeAPI?.window?.showInputBox?.({
             prompt: "The URL of the MCP of the site",

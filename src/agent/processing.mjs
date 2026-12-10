@@ -32,6 +32,16 @@ const PRELOAD_DEPTH = 10;
  * of it, the cache of it. The preload walks past them.
  */
 const PRELOAD_SKIP = /^(?:\.git|\.hg|\.svn|node_modules|dist|build|coverage|out|\.next|\.nuxt|\.cache|\.turbo|\.venv|venv|__pycache__|target|\.ai-agent|\.ai-serve|\.backup|vendor)$/i;
+/**
+ * The state of the house inside the project: the shots of the runs and the state of them.
+ *
+ * The folder `.ai` is the home of the house in the project — the contract of the project,
+ * the manifest and the state of the runs. The shots are the pictures the agent took, and
+ * the state of the runs is the state of the machine. Neither is the code of the project,
+ * and the shots are heavy: a few PNGs of a screen are hundreds of kilobytes of bytes that
+ * nobody reads as text.
+ */
+const PRELOAD_SKIP_PATH = /^\.ai[\\/](?:shots|tmp)(?:[\\/]|$)/i;
 const COMMAND_TIMEOUT = 180_000;
 /** How long the shell of the terminal may take to become ready. */
 const SHELL_WAIT = 15_000;
@@ -857,6 +867,10 @@ export function createWorkspaceIo(vscode, root) {
                     if (entry.isDirectory) {
                         // The noisy folders are not the code of the project.
                         if (PRELOAD_SKIP.test(entry.name)) {
+                            continue;
+                        }
+                        // The state of the house in the project: the shots and the runs.
+                        if (PRELOAD_SKIP_PATH.test(relative)) {
                             continue;
                         }
                         await walk(abs, relative, depth + 1);
