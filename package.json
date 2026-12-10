@@ -912,6 +912,26 @@
             {
                 "command": "vext.debug.extensionHost",
                 "title": "Debug: Run the extension host under the inspector (9229)"
+            },
+            {
+                "command": "vext.mcp.addServer",
+                "title": "MCP: Add an arbitrary server"
+            },
+            {
+                "command": "vext.mcp.listServers",
+                "title": "MCP: The list of the servers"
+            },
+            {
+                "command": "vext.mcp.removeServer",
+                "title": "MCP: Remove a server"
+            },
+            {
+                "command": "vext.skills.install",
+                "title": "Skills: Install the packs of a source"
+            },
+            {
+                "command": "vext.skills.list",
+                "title": "Skills: The packs of the project and of the home"
             }
         ]
     },

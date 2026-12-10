@@ -18,6 +18,10 @@ import { agent } from './agent/index.mjs';
 // wordpress
 import { wordpress } from './wordpress/wordpress.ts';
 
+// the servers of MCP and the packs of the skills
+import { mcpServers } from './mcp/servers.ts';
+import { skills } from './skills/installer.ts';
+
 // debugger
 import { debuggerCommands } from './debug/debugger.ts';
 
@@ -46,6 +50,8 @@ export function activate(context) {
     Promise.try(agent, context)?.catch?.(e=>console.error(e));
     Promise.try(wordpress, context)?.catch?.(e=>console.error(e));
     Promise.try(debuggerCommands, context)?.catch?.(e=>console.error(e));
+    Promise.try(mcpServers, context)?.catch?.(e=>console.error(e));
+    Promise.try(skills, context)?.catch?.(e=>console.error(e));
 }
 
 // This method is called when your extension is deactivated

@@ -1,12 +1,11 @@
 //! use only TS types
 import type * as vscode from "vscode";
 import * as path from "path";
-import * as fs from "fs";
 import * as os from "os";
 
 import vscodePromise from "../imports/api.ts";
 import { readTempDir, tempEnv } from "../fs/ramdisk.ts";
-import { serveHome } from "../agent/endpoint.mjs";
+import { mcpFile, readServers, writeServers, upsertServer } from "../mcp/servers.ts";
 
 /**
  * The official WordPress agent-skills.
@@ -45,62 +44,13 @@ export const WORDPRESS_SKILLS = [
 ];
 
 /**
- * The home of the server of the agent: the folder that holds `mcp.json`.
+ * The file of the servers of MCP of the house.
  *
- * The home of the package is `AI_SERVE_HOME` or `~/.ai-serve`.
+ * The file is `~/.ai-serve/mcp.json` — the same file the server of the agent reads when it
+ * starts. The entry of a server is free: a program with its arguments, or an address with
+ * a token and the headers.
  */
-export function agentHome(env: Record<string, string | undefined> = process.env): string {
-    return serveHome(env, os.homedir());
-}
-
-/**
- * Read the list of the external MCP servers of the house.
- *
- * The file is `~/.ai-serve/mcp.json` and it holds `{ "servers": [ ... ] }`. A file that is
- * not there is an empty list, and a file that is broken is a broken file: the caller has to
- * know the difference.
- */
-export function readMcpServers(file: string): { servers: any[]; broken: boolean } {
-    let raw = "";
-    try {
-        raw = fs.readFileSync(file, "utf8");
-    } catch {
-        return { servers: [], broken: false };
-    }
-    try {
-        const parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
-        const list = Array.isArray(parsed) ? parsed : parsed?.servers;
-        if (!Array.isArray(list)) { return { servers: [], broken: true }; }
-        return { servers: list, broken: false };
-    } catch {
-        return { servers: [], broken: true };
-    }
-}
-
-/**
- * Write the list of the external MCP servers of the house.
- *
- * The file keeps everything it holds: only the list of the servers changes, and a server
- * with the same name is replaced instead of added twice.
- */
-export function writeMcpServers(file: string, servers: any[]): void {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const merged = [...servers];
-    fs.writeFileSync(file, `${JSON.stringify({ servers: merged }, null, 2)}\n`, "utf8");
-}
-
-/**
- * Add a server of MCP to the list, or replace the one with the same name.
- */
-export function upsertMcpServer(servers: any[], entry: { name: string }): any[] {
-    const index = servers.findIndex((item) => item && typeof item === "object" && item.name === entry.name);
-    if (index >= 0) {
-        const next = [...servers];
-        next[index] = entry;
-        return next;
-    }
-    return [...servers, entry];
-}
+export { mcpFile, readServers, writeServers, upsertServer } from "../mcp/servers.ts";
 
 /**
  * The commands that install the official packs into a project.
@@ -352,8 +302,8 @@ export async function setupWordPressMcp(): Promise<void> {
     }
 
     const server = wordpressMcpServer(picked.scenario, { url, username, password, jwt });
-    const file = path.join(agentHome(), "mcp.json");
-    const { servers, broken } = readMcpServers(file);
+    const file = mcpFile();
+    const { servers, broken } = readServers(file);
     if (broken) {
         const answer = await vscodeAPI?.window?.showWarningMessage?.(
             `The list of the MCP servers (${file}) is broken. Replace it with the new one?`,
@@ -362,7 +312,7 @@ export async function setupWordPressMcp(): Promise<void> {
         );
         if (answer !== "Replace") { return; }
     }
-    writeMcpServers(file, upsertMcpServer(servers, server));
+    writeServers(file, upsertServer(servers, server));
     vscodeAPI?.window?.showInformationMessage?.(
         `WordPress: the MCP server "${server.name}" is in ${file}. Restart the agent to pick it up.`
     );

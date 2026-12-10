@@ -18,15 +18,17 @@ import { mkdtemp, writeFile, mkdir, rm } from 'fs/promises';
 
 import { detectWordPress, projectHasFile, wordpressCommands } from '../src/views/wordpress.ts';
 import {
-    agentHome,
     cloneDir,
     quoteShell,
-    readMcpServers,
     skillInstallCommands,
-    upsertMcpServer,
     wordpressMcpServer,
-    writeMcpServers,
 } from '../src/wordpress/wordpress.ts';
+import {
+    agentHome,
+    readServers as readMcpServers,
+    upsertServer as upsertMcpServer,
+    writeServers as writeMcpServers,
+} from '../src/mcp/servers.ts';
 
 const require = createRequire(import.meta.url);
 // @ts-ignore
