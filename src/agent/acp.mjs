@@ -40,6 +40,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import { withMachinePath } from '../fs/machine-path.ts';
 
 /** The version of the protocol the house speaks. */
 export const ACP_PROTOCOL_VERSION = 1;
@@ -172,7 +173,7 @@ export function createAcpClient({
     command = 'ai-serve',
     args = ['acp'],
     cwd = process.cwd(),
-    env = process.env,
+    env = withMachinePath(),
     spawn = null,
     readTextFile = null,
     writeTextFile = null,

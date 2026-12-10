@@ -6,6 +6,7 @@ import * as path from "path";
 import vscodePromise from '../imports/api.ts';
 import { resolveRealPath } from '../fs/realpath.ts';
 import { readTempDir, tempEnv } from '../fs/ramdisk.ts';
+import { withMachinePath } from '../fs/machine-path.ts';
 import { getWebviewContent, getMinimalManagerFallbackHtml } from "./webview.ts";
 import { getFilteredActions, getManagerUiConfig, resolveTheme } from "./managerActions.ts";
 import { detectWordPress, projectHasFile, wordpressCommands, WORDPRESS_MARKER } from "./wordpress.ts";
@@ -1843,9 +1844,11 @@ function getManagerTerminalHistoryMode(vscodeAPI: any): TerminalHistoryMode {
  * The commands of the manager are the work of the user, and their temporary files belong
  * to the RAM disk of the machine — not to the SSD of it.
  */
-function managerTempEnv(vscodeAPI: any): { TEMP?: string; TMP?: string } {
+function managerTempEnv(vscodeAPI: any): { TEMP?: string; TMP?: string; PATH?: string; Path?: string } {
     const get = (key: string) => vscodeAPI?.workspace?.getConfiguration?.()?.get?.(key);
-    return tempEnv(readTempDir(get));
+    // The PATH of the machine as it is now: the panel starts the commands of the user, and
+    // a program installed after the editor started has to be found.
+    return { ...withMachinePath(), ...tempEnv(readTempDir(get)) };
 }
 
 /** Best-effort shell family detection for history-suppression preamble. */

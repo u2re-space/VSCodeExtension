@@ -908,6 +908,10 @@
             {
                 "command": "vext.wordpress.setupMcp",
                 "title": "WordPress: Set up the MCP of a live site"
+            },
+            {
+                "command": "vext.debug.extensionHost",
+                "title": "Debug: Run the extension host under the inspector (9229)"
             }
         ]
     },

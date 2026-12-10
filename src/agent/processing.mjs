@@ -1,5 +1,6 @@
 import { PROCESSABLE, TOOL_ALIASES } from './protocol.mjs';
 import { fragmentOf, stateBlock } from './file-state.mjs';
+import { withMachinePath } from '../fs/machine-path.ts';
 
 /**
  * The limit of one answer of the reading of a file.
@@ -683,7 +684,9 @@ async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal, supp
             isTransient: suppressHistory,
             // The temp of the house: the shell of the agent writes its temporary files
             // into the RAM disk of the machine, and the SSD is not worn out by a run.
-            env: tempEnv ?? {},
+            // The PATH of the machine is the one of **now**: a program installed after the
+            // editor started has to be found by the shell of the agent.
+            env: { ...withMachinePath(), ...tempEnv ?? {} },
         });
         terminals.set(key, terminal);
     }

@@ -4,6 +4,7 @@ import * as path from "path";
 
 import vscodePromise from "../imports/api.ts";
 import { readTempDir, tempEnv } from "../fs/ramdisk.ts";
+import { withMachinePath } from "../fs/machine-path.ts";
 
 type ActionRuntime = "auto" | "bash" | "pwsh" | "ssh" | "node" | "deno" | "js";
 
@@ -223,6 +224,10 @@ async function runAction(index: (typeof ACTION_IDS)[number], uri?: vscode.Uri): 
         // The temp of the house: the RAM disk of the machine, when it has one. The
         // environment of the action is the answer of the user, and it wins.
         env: {
+            // The PATH of the machine as it is now, and the temp of the house: the RAM
+            // disk of the machine, when it has one. The environment of the action is the
+            // answer of the user, and it wins.
+            ...withMachinePath(),
             ...tempEnv(readTempDir((key: string) => vscodeAPI.workspace.getConfiguration().get(key))),
             ...(config.env ?? {}),
         }

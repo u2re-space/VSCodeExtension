@@ -18,6 +18,9 @@ import { agent } from './agent/index.mjs';
 // wordpress
 import { wordpress } from './wordpress/wordpress.ts';
 
+// debugger
+import { debuggerCommands } from './debug/debugger.ts';
+
 // polyfill for Promise.try
 if (Promise.try === undefined || Promise.try === null || !("try" in Promise)) {
     Promise.try ??= (fn, ...args)=>{
@@ -42,6 +45,7 @@ export function activate(context) {
     Promise.try(contexts, context)?.catch?.(e=>console.error(e));
     Promise.try(agent, context)?.catch?.(e=>console.error(e));
     Promise.try(wordpress, context)?.catch?.(e=>console.error(e));
+    Promise.try(debuggerCommands, context)?.catch?.(e=>console.error(e));
 }
 
 // This method is called when your extension is deactivated

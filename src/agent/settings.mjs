@@ -1,4 +1,5 @@
 import { resolveTempDir, tempEnv } from '../fs/ramdisk.ts';
+import { withMachinePath } from '../fs/machine-path.ts';
 
 const APPROVE = new Set(['ask', 'read', 'write', 'all']);
 
@@ -244,7 +245,10 @@ export function budgetOfTurns(turns, setting) {
  * @returns {object}
  */
 export function spawnEnv(baseEnv, settings) {
-    const env = { ...(baseEnv ?? {}) };
+    // The PATH of the machine as it is **now**: the extension host was started when the
+    // editor started, and a program installed after it is not in the PATH it holds. The
+    // server has to see the machine, and not the machine of the morning of the session.
+    const env = { ...withMachinePath(baseEnv ?? {}) };
     if (settings.openaiBaseUrl) {
         env.OPENAI_BASE_URL = settings.openaiBaseUrl;
     }

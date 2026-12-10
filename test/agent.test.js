@@ -1560,7 +1560,9 @@ suite('agent settings', () => {
         const env = spawnEnv({ PATH: 'C:\\bin' }, { ...settings, openaiApiKey: 'secret' });
         assert.strictEqual(env.OPENAI_BASE_URL, 'https://example.test/v1');
         assert.strictEqual(env.OPENAI_API_KEY, 'secret');
-        assert.strictEqual(env.PATH, 'C:\\bin');
+        // The PATH of the machine comes first, and the entries of the base stay: a program
+        // installed after the editor started has to be found.
+        assert.ok(env.PATH.includes('C:\\bin'), 'the entries of the base stay');
         const untouched = spawnEnv({ PATH: 'C:\\bin' }, { ...settings, openaiBaseUrl: '', openaiApiKey: '' });
         assert.strictEqual(untouched.OPENAI_API_KEY, undefined);
     });
@@ -1592,15 +1594,18 @@ suite('agent settings', () => {
         const machine = { PATH: 'C:\\bin', ROUTERAI_API_KEY: 'key-of-the-house' };
         const env = spawnEnv(machine, { openaiBaseUrl: '', openaiApiKey: '' });
         assert.strictEqual(env.ROUTERAI_API_KEY, 'key-of-the-house');
-        assert.strictEqual(env.PATH, 'C:\\bin');
+        assert.ok(env.PATH.includes('C:\\bin'), 'the entries of the base stay');
         // The settings of the editor win over the environment of the machine.
         const overridden = spawnEnv(machine, { openaiBaseUrl: 'https://example.test/v1', openaiApiKey: 'secret' });
         assert.strictEqual(overridden.OPENAI_BASE_URL, 'https://example.test/v1');
         assert.strictEqual(overridden.OPENAI_API_KEY, 'secret');
         // The key of the house is still there: the server may have several backends.
         assert.strictEqual(overridden.ROUTERAI_API_KEY, 'key-of-the-house');
-        // An environment without a base is an environment without keys.
-        assert.deepStrictEqual(spawnEnv(undefined, { openaiBaseUrl: '', openaiApiKey: '' }), {});
+        // An environment without a base has no keys of its own — and the PATH of the
+        // machine is there anyway: the machine is always the machine.
+        const bare = spawnEnv(undefined, { openaiBaseUrl: '', openaiApiKey: '' });
+        assert.strictEqual(bare.OPENAI_API_KEY, undefined);
+        assert.strictEqual(typeof bare.PATH, 'string');
     });
 
     test('the temp of the house goes into the environment of the server', () => {
@@ -1612,7 +1617,7 @@ suite('agent settings', () => {
         assert.strictEqual(env.TEMP, path.resolve('R:\\Temp'));
         assert.strictEqual(env.TMP, path.resolve('R:\\Temp'));
         // The keys of the machine are still there.
-        assert.strictEqual(env.PATH, 'C:\\bin');
+        assert.ok(env.PATH.includes('C:\\bin'), 'the entries of the base stay');
     });
 
     test('an empty completion model falls back to the model of the server', () => {
