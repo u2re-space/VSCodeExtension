@@ -112,6 +112,7 @@ export const ACP_METHODS = Object.freeze({
     sessionPrompt: 'session/prompt',
     sessionCancel: 'session/cancel',
     sessionSetMode: 'session/set_mode',
+    sessionSetModel: 'session/set_model',
     sessionUpdate: 'session/update',
     requestPermission: 'session/request_permission',
     fsReadTextFile: 'fs/read_text_file',
@@ -681,6 +682,33 @@ export function createAcpClient({
             mode = String(modeId ?? mode);
             try {
                 await ask(ACP_METHODS.sessionSetMode, { sessionId, modeId: mode });
+            } catch (error) {
+                onMessage?.({ type: 'log', level: 'fail', text: error?.message ?? String(error) });
+            }
+        },
+
+        /**
+         * The model of the session.
+         *
+         * The session keeps everything it has — the conversation, the files, the rights —
+         * and the next turn is answered by the model named here.
+         *
+         * @param {string} model the model from now on
+         * @returns {Promise<void>}
+         */
+        async setModel(model) {
+            const wanted = typeof model === 'string' ? model.trim() : '';
+            if (!child || !wanted) {
+                return;
+            }
+            if (!sessionId) {
+                await openSession();
+            }
+            if (!sessionId) {
+                return;
+            }
+            try {
+                await ask(ACP_METHODS.sessionSetModel, { sessionId, model: wanted });
             } catch (error) {
                 onMessage?.({ type: 'log', level: 'fail', text: error?.message ?? String(error) });
             }

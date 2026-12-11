@@ -627,5 +627,25 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
             }
             return send({ type: 'cancel', runId: phase.runId });
         },
+        /**
+         * Change the model of the run that is going on.
+         *
+         * The server keeps everything the run has — the conversation with the calls of the
+         * tools, the files that were written, the rights, the memory — and answers the next
+         * turn with the new model. The work does not begin again.
+         *
+         * @param {string} model the model from now on
+         * @returns {boolean} whether the frame went out
+         */
+        model(model) {
+            if (!hubReady || !phase || typeof phase !== 'object' || !phase.runId) {
+                return false;
+            }
+            const wanted = typeof model === 'string' ? model.trim() : '';
+            if (!wanted) {
+                return false;
+            }
+            return send({ type: 'model', runId: phase.runId, model: wanted });
+        },
     };
 }

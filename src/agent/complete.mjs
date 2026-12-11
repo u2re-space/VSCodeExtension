@@ -340,7 +340,12 @@ export function completionFits(text, cursor) {
  * @returns {boolean}
  */
 export function worthAsking(document, position) {
-    const line = String(document?.lineAt?.(position?.line ?? 0)?.text ?? '');
+    // The editor API is the only way to know what is above the cursor. A document that
+    // does not give it is not a reason to refuse: the house asks.
+    if (typeof document?.lineAt !== 'function') {
+        return true;
+    }
+    const line = String(document.lineAt(position?.line ?? 0)?.text ?? '');
     const head = line.slice(0, position?.character ?? 0);
     if (head.trim()) {
         return true;
@@ -348,21 +353,35 @@ export function worthAsking(document, position) {
     // A new line under code is a place where a completion is expected — the closing brace,
     // the next statement. Only a place with nothing above it is not asked about.
     for (let index = (position?.line ?? 0) - 1; index >= 0 && index >= (position?.line ?? 0) - 2; index -= 1) {
-        if (String(document?.lineAt?.(index)?.text ?? '').trim()) {
+        if (String(document.lineAt(index)?.text ?? '').trim()) {
             return true;
         }
     }
     return false;
 }
 
+/**
+ * The provider of the ghost text.
+ *
+ * `client.request` takes the frame and answers with the text. The **model** is named by the
+ * `settings` of the caller: the panel keeps its own choice, and the setting of the
+ * extension is only the default.
+ *
+ * @param {any} vscode the API of the editor
+ * @param {{ request: Function, settings?: Function }} client the client of the completion
+ * @param {Function} [getSettings] the settings of the extension (the fallback)
+ * @param {Function} [onError] the reporter of the errors
+ * @returns {object} the registration
+ */
 export function registerAgentCompletion(vscode, client, getSettings, onError) {
     let seq = 0;
     let ticket = 0;
+    const settingsOf = typeof client?.settings === 'function' ? client.settings : getSettings;
     return vscode.languages.registerInlineCompletionItemProvider(
         [{ scheme: 'file' }, { scheme: 'untitled' }],
         {
             async provideInlineCompletionItems(document, position, _context, token) {
-                const settings = getSettings();
+                const settings = settingsOf();
                 if (!settings.completionEnabled) {
                     return { items: [] };
                 }

@@ -749,6 +749,18 @@ export function panelMessageFromEvent(event) {
     if (event.type === 'warning') {
         return { type: 'log', level: 'warn', text: String(event.message ?? '') };
     }
+    if (event.type === 'model.changed') {
+        // The model of the run changed under the work: the panel says so, so the user
+        // sees that the work went on with another model.
+        const next = String(event.model ?? '');
+        const previous = String(event.previous ?? '');
+        return {
+            type: 'model',
+            model: next,
+            previous,
+            text: previous ? `Модель сменилась: ${previous} → ${next}. Работа продолжается.` : `Модель: ${next}.`,
+        };
+    }
     if (event.type === 'error') {
         return { type: 'log', level: 'fail', text: String(event.message ?? '') };
     }

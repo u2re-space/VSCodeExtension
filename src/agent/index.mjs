@@ -1195,15 +1195,18 @@ export async function agent(context) {
                 return;
             }
             if (message.type === 'models') {
-                // The panel asks for the list again: the server may know more now.
+                // The panel asks for the list again: the server may know more now. The
+                // choice of the panel stays: the quick settings come first, and the
+                // settings of the extension after them.
                 const catalog = await modelCatalog();
+                const quick = store.quick();
                 post({
                     type: 'models',
                     agent: catalog.agent,
                     completion: catalog.completion,
                     selected: {
-                        agent: settingsOf().model,
-                        completion: settingsOf().completionModel,
+                        agent: quick.model || settingsOf().model,
+                        completion: quick.completionModel || settingsOf().completionModel,
                     },
                 });
                 return;
@@ -1217,6 +1220,18 @@ export async function agent(context) {
             if (message.type === 'quick') {
                 // The quick settings of the panel: the model, the mode and the scheme.
                 await store.saveQuick(message.value);
+                // **The model of a run that is going on changes with the panel.** The user
+                // picks another model while the agent works: the run keeps everything it
+                // has — the conversation, the files, the rights, the memory — and the next
+                // turn is answered by the new model.
+                const picked = typeof message.value?.model === 'string' ? message.value.model.trim() : '';
+                if (picked) {
+                    if (settingsOf().transport === 'acp') {
+                        await acp.setModel(picked);
+                    } else {
+                        bus.model(picked);
+                    }
+                }
                 return;
             }
             if (message.type === 'dialogs') {
@@ -1306,6 +1321,13 @@ export async function agent(context) {
                 return;
             }
             if (message.type === 'start') {
+                // **The model of the run is the one the panel shows.** The picker of the
+                // panel keeps its choice in the quick settings, and the setting of the
+                // extension is only the default: a picker that does not change the model is
+                // a picker that misleads.
+                const chosen = typeof message.model === 'string' && message.model.trim()
+                    ? message.model.trim()
+                    : (store.quick().model || settingsOf().model);
                 if (settingsOf().transport === 'acp') {
                     await ensureTransport();
                     // The mode of the work: the protocol has its own modes, and the
@@ -1314,6 +1336,10 @@ export async function agent(context) {
                     if (wanted) {
                         await acp.setMode(wanted);
                     }
+                    // The model of the session: the same choice of the panel.
+                    if (chosen) {
+                        await acp.setModel(chosen);
+                    }
                     await acp.prompt(message.prompt);
                     return;
                 }
@@ -1321,7 +1347,7 @@ export async function agent(context) {
                 const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
                 // The trace of the start of the run: what was asked, with what model
                 // and with what budget of the turns.
-                trace(`the run starts: the command ${message.command}, the model ${typeof message.model === 'string' && message.model.trim() ? message.model : '(the house)'}, the budget ${budgetOfTurns(message.maxTurns, settingsOf().maxTurns) ?? '(the house)'}`);
+                trace(`the run starts: the command ${message.command}, the model ${chosen || '(the house)'}, the budget ${budgetOfTurns(message.maxTurns, settingsOf().maxTurns) ?? '(the house)'}`);
                 trace(`the question: ${String(message.prompt ?? '').slice(0, 300)}`);
                 // The shell of the commands: the model writes the commands of the shell
                 // it knows, and the trace says which one it is.
@@ -1334,11 +1360,9 @@ export async function agent(context) {
                     prompt: message.prompt,
                     cwd,
                     approve: settingsOf().approve,
-                    // The model the user chose for this run: the setting is the default,
-                    // and the panel changes it for the next question.
-                    model: typeof message.model === 'string' && message.model.trim()
-                        ? message.model.trim()
-                        : settingsOf().model,
+                    // The model the user chose for this run: the panel names it, and the
+                    // setting of the extension is the default.
+                    model: chosen,
                     // The attachments of the question: the pictures and the files.
                     attachments: Array.isArray(message.attachments) ? message.attachments : [],
                     // The budget of the turns of the run: the mode of the panel knows
@@ -1404,6 +1428,14 @@ export async function agent(context) {
         request: async (body, token) => {
             await ensureComplete();
             return complete.request(body, token);
+        },
+        // **The model of the Tab is the one of the panel.** The picker of the panel keeps
+        // its choice in the quick settings, and the setting of the extension is only the
+        // default: a picker that does not change the model is a picker that misleads.
+        settings: () => {
+            const base = settingsOf();
+            const quick = store.quick();
+            return { ...base, completionModel: quick.completionModel || base.completionModel };
         },
     }, settingsOf, flash));
     context.subscriptions.push(vscode.commands.registerCommand('vext.agent.start', () => ensureTransport()));

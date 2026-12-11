@@ -819,6 +819,12 @@ window.addEventListener('message', (event) => {
         line(message_.level || 'info', String(message_.text ?? ''));
         return;
     }
+    if (message_.type === 'model') {
+        // The model of the run changed under the work: the panel says so, so the user sees
+        // that the work went on with another model.
+        line('info', String(message_.text ?? 'Модель сменилась.'));
+        return;
+    }
     if (message_.type === 'run' && message_.status === 'ended') {
         state.answer = null;
         setRunning(false);
