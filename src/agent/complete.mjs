@@ -327,19 +327,26 @@ export function completionFits(text, cursor) {
 /**
  * Whether the place is worth a question.
  *
- * A completion is asked on every pause of the typing, and an empty line under two empty
- * lines is a place where the model invents something nobody asked for — and the house pays
- * for the invention. The editor does not even send the frame there.
+ * A completion is asked on every pause of the typing, and a place where there is nothing
+ * to continue is a place where the model invents something nobody asked for — and the house
+ * pays for the invention. The editor does not even send the frame there.
+ *
+ * The cursor must stand **after** something: after a letter, a bracket, a quote, a dot or
+ * a space. A cursor at the very start of a line under blank lines is not a place where
+ * anything can be completed.
  *
  * @param {any} document the document of the editor
  * @param {{ line: number, character: number }} position the caret
  * @returns {boolean}
  */
 export function worthAsking(document, position) {
-    const line = document?.lineAt?.(position?.line ?? 0)?.text ?? '';
-    if (String(line).slice(0, position?.character ?? 0).trim()) {
+    const line = String(document?.lineAt?.(position?.line ?? 0)?.text ?? '');
+    const head = line.slice(0, position?.character ?? 0);
+    if (head.trim()) {
         return true;
     }
+    // A new line under code is a place where a completion is expected — the closing brace,
+    // the next statement. Only a place with nothing above it is not asked about.
     for (let index = (position?.line ?? 0) - 1; index >= 0 && index >= (position?.line ?? 0) - 2; index -= 1) {
         if (String(document?.lineAt?.(index)?.text ?? '').trim()) {
             return true;
