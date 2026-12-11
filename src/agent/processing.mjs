@@ -1,6 +1,7 @@
 import { PROCESSABLE, TOOL_ALIASES } from './protocol.mjs';
 import { fragmentOf, stateBlock } from './file-state.mjs';
 import { withMachinePath } from '../fs/machine-path.ts';
+import { resolveRealPathOrSelf } from '../fs/realpath.ts';
 
 /**
  * The limit of one answer of the reading of a file.
@@ -243,6 +244,42 @@ function matchPath(query, regex, matcher, relative) {
     return relative.toLowerCase().split('/').some((part) => part.includes(needle));
 }
 
+/**
+ * The real roots of the run: the root itself and the folders it links to.
+ *
+ * The house keeps its projects **beside** the workspace and links to them: the root of the
+ * run holds a link to every project of the house (`submodules -> ..\submodules`). A link of
+ * the root is therefore **part of the project**, and a path through it does not leave the
+ * working directory.
+ *
+ * A link deeper than the root is not: a link inside a project may lead anywhere, and the
+ * guard of the secrets still holds there.
+ *
+ * @param {object} io the file system of the run
+ * @returns {Promise<string[]>} the real paths of the roots
+ */
+async function realRootsOf(io) {
+    const roots = [];
+    try {
+        roots.push(await io.realpath(io.root));
+    } catch {
+        roots.push(io.root);
+    }
+    let entries = [];
+    try {
+        entries = await io.readdir(io.root);
+    } catch {
+        return roots;
+    }
+    for (const entry of entries) {
+        if (!entry?.isSymbolicLink) { continue; }
+        try {
+            roots.push(await io.realpath(resolvePath(io.root, entry.name)));
+        } catch { /* the link is broken */ }
+    }
+    return roots;
+}
+
 async function resolveInside(io, relative, { forWrite = false, allowRoot = true } = {}) {
     if (typeof relative !== 'string') {
         throw new Error('Путь должен быть строкой.');
@@ -278,7 +315,22 @@ async function resolveInside(io, relative, { forWrite = false, allowRoot = true 
     for (;;) {
         const stat = await io.stat(probe);
         if (stat?.isSymbolicLink) {
-            throw new Error(`Путь через символическую ссылку выходит за рабочий каталог: ${rel}`);
+            // **The links of the root are the projects of the house.** The house keeps its
+            // projects beside the workspace and links to them, and a path through such a
+            // link is inside the working directory — the check is made against the real
+            // paths of the root **and** of the folders it links to.
+            const realRoots = await realRootsOf(io);
+            let real = '';
+            try {
+                real = await io.realpath(probe);
+            } catch {
+                real = '';
+            }
+            const inside = real && realRoots.some((realRoot) => isInside(realRoot, real));
+            if (!inside) {
+                throw new Error(`Путь через символическую ссылку выходит за рабочий каталог: ${rel}`);
+            }
+            break;
         }
         if (stat) {
             break;
@@ -696,7 +748,7 @@ async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal, supp
             // into the RAM disk of the machine, and the SSD is not worn out by a run.
             // The PATH of the machine is the one of **now**: a program installed after the
             // editor started has to be found by the shell of the agent.
-            env: { ...withMachinePath(), ...tempEnv ?? {} },
+            env: { ...(await withMachinePath()), ...tempEnv ?? {} },
         });
         terminals.set(key, terminal);
     }
@@ -862,6 +914,15 @@ export function createWorkspaceIo(vscode, root) {
                     const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
                     const abs = joinPath(dir, entry.name);
                     if (entry.isSymbolicLink) {
+                        // **The links of the root are the projects of the house.** The house
+                        // keeps its projects beside the workspace and links to them, and the
+                        // preload has to go into them — otherwise the memory of the run
+                        // holds nothing of the projects of the house. The link is followed
+                        // when it is directly under the root of the walk; a link to a file
+                        // is not: the listing of it fails and the walk goes on.
+                        if (!prefix) {
+                            await walk(abs, relative, depth + 1);
+                        }
                         continue;
                     }
                     if (entry.isDirectory) {
@@ -925,8 +986,17 @@ export function createWorkspaceIo(vscode, root) {
                 throw error;
             }
         },
-        async writeFile(abs, text) {
-            const doc = findDocument(vscode, abs);
+        /**
+         * The real path of a file or a folder: the name it has on the disk, with every
+         * link resolved.
+         *
+         * The native realpath asks the driver of the volume, and a RAM disk cannot answer
+         * it — so the walk of Node.js answers for it.
+         */
+        realpath(abs) {
+            return resolveRealPathOrSelf(abs);
+        },
+        async writeFile(abs, text) {            const doc = findDocument(vscode, abs);
             if (doc) {
                 const edit = new vscode.WorkspaceEdit();
                 const end = doc.positionAt(doc.getText().length);
@@ -1087,6 +1157,20 @@ async function listFiles(args, io, signal) {
                 const fileInfo = await io.stat(joinPath(current, entry.name));
                 lines.push(`${relative}  (${formatBytes(fileInfo?.size ?? 0)})`);
             } else if (entry.isSymbolicLink) {
+                // **The links of the root are the projects of the house.** The house keeps
+                // its projects beside the workspace and links to them, and the listing has
+                // to go into them — otherwise the panel shows a link and nothing else.
+                //
+                // The link is followed when it is directly under the root of the walk: a
+                // link deeper may lead anywhere. A link to a file is not followed: the
+                // listing of it fails and the walk goes on.
+                if (!prefix) {
+                    lines.push(`${relative}/`);
+                    if (level < depth) {
+                        await walk(joinPath(current, entry.name), relative, level + 1);
+                    }
+                    continue;
+                }
                 lines.push(`${relative}  (symlink)`);
             }
         }
@@ -1222,6 +1306,16 @@ async function searchFiles(args, io, signal) {
                 if (NOISY_DIRS.test(entry.name) || FORBIDDEN_DIRS.test(entry.name)) {
                     continue;
                 }
+                await walk(joinPath(current, entry.name), relative);
+                continue;
+            }
+            if (entry.isSymbolicLink && !prefix) {
+                // **The links of the root are the projects of the house.** The house keeps
+                // its projects beside the workspace and links to them, and the search has to
+                // reach them — otherwise the agent cannot find anything in the projects of
+                // the house. The link is followed only when it is directly under the root of
+                // the walk: a link deeper may lead anywhere. A link to a file is not
+                // followed: the listing of it fails and the walk goes on.
                 await walk(joinPath(current, entry.name), relative);
                 continue;
             }

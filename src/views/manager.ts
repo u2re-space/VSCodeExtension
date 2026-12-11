@@ -1844,11 +1844,11 @@ function getManagerTerminalHistoryMode(vscodeAPI: any): TerminalHistoryMode {
  * The commands of the manager are the work of the user, and their temporary files belong
  * to the RAM disk of the machine — not to the SSD of it.
  */
-function managerTempEnv(vscodeAPI: any): { TEMP?: string; TMP?: string; PATH?: string; Path?: string } {
+async function managerTempEnv(vscodeAPI: any): Promise<{ TEMP?: string; TMP?: string; PATH?: string; Path?: string }> {
     const get = (key: string) => vscodeAPI?.workspace?.getConfiguration?.()?.get?.(key);
     // The PATH of the machine as it is now: the panel starts the commands of the user, and
     // a program installed after the editor started has to be found.
-    return { ...withMachinePath(), ...tempEnv(readTempDir(get)) };
+    return { ...(await withMachinePath()), ...tempEnv(readTempDir(get)) };
 }
 
 /** Best-effort shell family detection for history-suppression preamble. */
@@ -1889,7 +1889,7 @@ async function runInTerminal(cmds: string[], cwd: string, longRunning = false, a
             isTransient: suppress,
             // The temp of the house: the commands of the manager write their temporary
             // files into the RAM disk of the machine.
-            env: managerTempEnv(vscodeAPI),
+            env: await managerTempEnv(vscodeAPI),
         });
         termObj = { terminal, status: longRunning ? 'busy' : 'free', preambleSent: false };
         if (!longRunning) { terminalMap.set(cwd, termObj); }

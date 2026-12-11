@@ -194,6 +194,13 @@ export function createCompleteClient({ WebSocketImpl, onStatus, fetchImpl = glob
                         return;
                     }
                     waiters.delete(body.id);
+                    // **The server stops the request.** The user typed on, and the answer of
+                    // a text that is no longer there is paid for and never used.
+                    try {
+                        if (socket && socket.readyState === 1) {
+                            socket.send(JSON.stringify({ type: 'cancel', id: body.id }));
+                        }
+                    } catch { /* the socket is gone */ }
                     finish(null);
                 };
                 if (signal?.isCancellationRequested) {
@@ -208,10 +215,15 @@ export function createCompleteClient({ WebSocketImpl, onStatus, fetchImpl = glob
                 if (text !== null) {
                     return text;
                 }
+                // The question is stale — the user typed on, or the socket is another one
+                // now. No other way must ask it again: it would be the same paid question.
+                if (signal?.isCancellationRequested || gen !== generation) {
+                    return null;
+                }
                 // The server refused the request: the HTTP way would only repeat it.
                 const wasRefused = refused.has(body.id);
                 refused.delete(body.id);
-                if (wasRefused || gen !== generation) {
+                if (wasRefused) {
                     return null;
                 }
                 return askHttp(body, signal, gen);
@@ -312,6 +324,30 @@ export function completionFits(text, cursor) {
     return Buffer.byteLength(lines[line] ?? '', 'utf8') <= MAX_LINE_BYTES;
 }
 
+/**
+ * Whether the place is worth a question.
+ *
+ * A completion is asked on every pause of the typing, and an empty line under two empty
+ * lines is a place where the model invents something nobody asked for — and the house pays
+ * for the invention. The editor does not even send the frame there.
+ *
+ * @param {any} document the document of the editor
+ * @param {{ line: number, character: number }} position the caret
+ * @returns {boolean}
+ */
+export function worthAsking(document, position) {
+    const line = document?.lineAt?.(position?.line ?? 0)?.text ?? '';
+    if (String(line).slice(0, position?.character ?? 0).trim()) {
+        return true;
+    }
+    for (let index = (position?.line ?? 0) - 1; index >= 0 && index >= (position?.line ?? 0) - 2; index -= 1) {
+        if (String(document?.lineAt?.(index)?.text ?? '').trim()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 export function registerAgentCompletion(vscode, client, getSettings, onError) {
     let seq = 0;
     let ticket = 0;
@@ -335,6 +371,10 @@ export function registerAgentCompletion(vscode, client, getSettings, onError) {
                     const id = String(++seq);
                     const filePath = document.uri.scheme === 'file' ? document.uri.fsPath : undefined;
                     if (!completionFits(snapshot, anchor)) {
+                        return { items: [] };
+                    }
+                    // Nothing to continue: the frame is not even sent.
+                    if (!worthAsking(document, position)) {
                         return { items: [] };
                     }
                     // The bridge of the server takes the **whole** document and cuts the

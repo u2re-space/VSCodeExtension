@@ -83,13 +83,16 @@ export async function launchExtensionHost(): Promise<void> {
     const get = (key: string) => vscodeAPI?.workspace?.getConfiguration?.()?.get?.(key);
     const temp = readTempDir(get);
     const userDataDir = path.join(temp || require("os").tmpdir(), "vext", "extension-host");
+    // The PATH of the machine is asked for in the background: the editor is one thread,
+    // and it must not wait for the machine.
+    const env = { ...(await withMachinePath()), ...tempEnv(temp) };
 
     // The host is started in the background: it is a window of its own, and the debugger
     // attaches to it when the port answers.
     const program = editorProgram(vscodeAPI?.env?.appRoot);
     const child = spawn(program, extensionHostArgs({ folder: folder.uri.fsPath, port, userDataDir }), {
         cwd: folder.uri.fsPath,
-        env: { ...withMachinePath(), ...tempEnv(temp) },
+        env,
         detached: true,
         stdio: "ignore",
         shell: process.platform === "win32",

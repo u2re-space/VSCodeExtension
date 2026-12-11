@@ -1534,7 +1534,7 @@ suite('agent models', () => {
 });
 
 suite('agent settings', () => {
-    test('reads defaults and spawn inputs', () => {
+    test('reads defaults and spawn inputs', async () => {
         const values = new Map([
             ['vext.agent.port', 8765],
             ['vext.agent.token', ''],
@@ -1557,13 +1557,13 @@ suite('agent settings', () => {
         assert.deepStrictEqual(spawnArgs({ ...settings, server: 'ai-serve' }), ['serve', '--headless', '--port', '8765']);
         assert.deepStrictEqual(spawnArgs({ ...settings, server: 'ai' }), ['serve', '--port', '8765']);
         assert.deepStrictEqual(spawnArgs({ ...settings, port: 0 }), ['serve']);
-        const env = spawnEnv({ PATH: 'C:\\bin' }, { ...settings, openaiApiKey: 'secret' });
+        const env = await spawnEnv({ PATH: 'C:\\bin' }, { ...settings, openaiApiKey: 'secret' });
         assert.strictEqual(env.OPENAI_BASE_URL, 'https://example.test/v1');
         assert.strictEqual(env.OPENAI_API_KEY, 'secret');
         // The PATH of the machine comes first, and the entries of the base stay: a program
         // installed after the editor started has to be found.
         assert.ok(env.PATH.includes('C:\\bin'), 'the entries of the base stay');
-        const untouched = spawnEnv({ PATH: 'C:\\bin' }, { ...settings, openaiBaseUrl: '', openaiApiKey: '' });
+        const untouched = await spawnEnv({ PATH: 'C:\\bin' }, { ...settings, openaiBaseUrl: '', openaiApiKey: '' });
         assert.strictEqual(untouched.OPENAI_API_KEY, undefined);
     });
 
@@ -1586,34 +1586,34 @@ suite('agent settings', () => {
         assert.strictEqual(budgetOfTurns(undefined, 120), undefined);
     });
 
-    test('the server keeps the keys of the machine', () => {
+    test('the server keeps the keys of the machine', async () => {
         // The keys of the house live in the environment of the machine, and the config
         // of the house names them (`{"env": "ROUTERAI_API_KEY"}`). The server is a child
         // of the editor, so it must see them — an empty base took them away, and the
         // server answered with `401`.
         const machine = { PATH: 'C:\\bin', ROUTERAI_API_KEY: 'key-of-the-house' };
-        const env = spawnEnv(machine, { openaiBaseUrl: '', openaiApiKey: '' });
+        const env = await spawnEnv(machine, { openaiBaseUrl: '', openaiApiKey: '' });
         assert.strictEqual(env.ROUTERAI_API_KEY, 'key-of-the-house');
         assert.ok(env.PATH.includes('C:\\bin'), 'the entries of the base stay');
         // The settings of the editor win over the environment of the machine.
-        const overridden = spawnEnv(machine, { openaiBaseUrl: 'https://example.test/v1', openaiApiKey: 'secret' });
+        const overridden = await spawnEnv(machine, { openaiBaseUrl: 'https://example.test/v1', openaiApiKey: 'secret' });
         assert.strictEqual(overridden.OPENAI_BASE_URL, 'https://example.test/v1');
         assert.strictEqual(overridden.OPENAI_API_KEY, 'secret');
         // The key of the house is still there: the server may have several backends.
         assert.strictEqual(overridden.ROUTERAI_API_KEY, 'key-of-the-house');
         // An environment without a base has no keys of its own — and the PATH of the
         // machine is there anyway: the machine is always the machine.
-        const bare = spawnEnv(undefined, { openaiBaseUrl: '', openaiApiKey: '' });
+        const bare = await spawnEnv(undefined, { openaiBaseUrl: '', openaiApiKey: '' });
         assert.strictEqual(bare.OPENAI_API_KEY, undefined);
         assert.strictEqual(typeof bare.PATH, 'string');
     });
 
-    test('the temp of the house goes into the environment of the server', () => {
+    test('the temp of the house goes into the environment of the server', async () => {
         // The server and everything under it write their temporary files into the RAM
         // disk of the machine — the SSD of the user is not worn out by a run.
         const settings = readAgentSettings((key) => (key === 'vext.tempDir' ? 'R:\\Temp' : undefined));
         assert.strictEqual(settings.tempDir, path.resolve('R:\\Temp'));
-        const env = spawnEnv({ PATH: 'C:\\bin' }, settings);
+        const env = await spawnEnv({ PATH: 'C:\\bin' }, settings);
         assert.strictEqual(env.TEMP, path.resolve('R:\\Temp'));
         assert.strictEqual(env.TMP, path.resolve('R:\\Temp'));
         // The keys of the machine are still there.

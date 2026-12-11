@@ -541,10 +541,10 @@ function restoreSymlinkFromStub(
 //
 
 /** Resolved target of a symlink (absolute), regardless of absolute/relative raw target. */
-function resolveLinkTarget(linkFs: string): string | undefined {
+async function resolveLinkTarget(linkFs: string): Promise<string | undefined> {
     let raw: string;
     try {
-        raw = fs.readlinkSync(linkFs);
+        raw = await fs.promises.readlink(linkFs);
     } catch {
         return undefined;
     }
@@ -553,14 +553,19 @@ function resolveLinkTarget(linkFs: string): string | undefined {
     return path.isAbsolute(t) ? path.resolve(t) : path.resolve(dir, t);
 }
 
-/** Depth-first walk yielding symlink paths only (does not recurse into symlinked dirs). */
-function* walkSymlinks(rootFs: string): Generator<string> {
+/**
+ * Depth-first walk yielding symlink paths only (does not recurse into symlinked dirs).
+ *
+ * The walk is **asynchronous**: it reads every folder of the workspace, and the editor is
+ * one thread — a walk that waits for the disk holds the whole window behind it.
+ */
+async function* walkSymlinks(rootFs: string): AsyncGenerator<string> {
     const stack: string[] = [rootFs];
     while (stack.length) {
         const dir = stack.pop() as string;
         let entries: fs.Dirent[];
         try {
-            entries = fs.readdirSync(dir, { withFileTypes: true });
+            entries = await fs.promises.readdir(dir, { withFileTypes: true });
         } catch {
             continue;
         }
@@ -581,10 +586,10 @@ type InboundMatch = { linkFs: string; newTargetAbs: string };
  * Finds symlinks whose resolved target is the renamed resource or lives inside it
  * (when renaming a directory). Searches workspace roots plus the known-links registry.
  */
-function findInboundSymlinks(oldAbs: string, newAbs: string, roots: string[]): InboundMatch[] {
-    const isDir = (() => {
+async function findInboundSymlinks(oldAbs: string, newAbs: string, roots: string[]): Promise<InboundMatch[]> {
+    const isDir = await (async () => {
         try {
-            return fs.statSync(oldAbs).isDirectory();
+            return (await fs.promises.stat(oldAbs)).isDirectory();
         } catch {
             return false;
         }
@@ -602,10 +607,10 @@ function findInboundSymlinks(oldAbs: string, newAbs: string, roots: string[]): I
         // resolved is inside the renamed directory: swap the prefix.
         return newAbs + resolved.slice(oldAbs.length);
     };
-    const consider = (linkFs: string): void => {
+    const consider = async (linkFs: string): Promise<void> => {
         const key = linkFs.toLowerCase();
         if (seen.has(key)) { return; }
-        const resolved = resolveLinkTarget(linkFs);
+        const resolved = await resolveLinkTarget(linkFs);
         if (resolved === undefined) { return; }
         const lr = resolved.toLowerCase();
         const matches =
@@ -617,33 +622,33 @@ function findInboundSymlinks(oldAbs: string, newAbs: string, roots: string[]): I
     };
 
     for (const root of roots) {
-        for (const link of walkSymlinks(root)) {
-            consider(link);
+        for await (const link of walkSymlinks(root)) {
+            await consider(link);
         }
     }
     if (knownLinks) {
         for (const linkFs of Object.keys(knownLinks.get())) {
-            consider(linkFs);
+            await consider(linkFs);
         }
     }
     return out;
 }
 
-function rewriteSymlinkTarget(
+async function rewriteSymlinkTarget(
     vscodeAPI: any,
     linkFs: string,
     newTargetAbs: string
-): 'ok' | 'elevated' | 'skip' | 'fail' {
+): Promise<'ok' | 'elevated' | 'skip' | 'fail'> {
     const rel = relativeSymlinkTarget(path.dirname(linkFs), newTargetAbs);
     let linkType: fs.symlink.Type;
     try {
-        linkType = fs.statSync(newTargetAbs).isDirectory() ? 'dir' : 'file';
+        linkType = (await fs.promises.stat(newTargetAbs)).isDirectory() ? 'dir' : 'file';
     } catch {
         linkType = 'file';
     }
     try {
-        fs.unlinkSync(linkFs);
-        fs.symlinkSync(toFs(rel), linkFs, linkType);
+        await fs.promises.unlink(linkFs);
+        await fs.promises.symlink(toFs(rel), linkFs, linkType);
         knownLinks?.add(linkFs, newTargetAbs);
         return 'ok';
     } catch (e: any) {
@@ -714,13 +719,13 @@ async function renameAndRelink(vscodeAPI: any, uri?: vscode.Uri): Promise<void> 
     }
 
     const roots = workspaceRoots(vscodeAPI);
-    const inbound = findInboundSymlinks(oldFs, newFs, roots);
+    const inbound = await findInboundSymlinks(oldFs, newFs, roots);
 
     try {
         if (pathExistsOrSymlink(newFs)) {
-            fs.rmSync(newFs, { recursive: true, force: true });
+            await fs.promises.rm(newFs, { recursive: true, force: true });
         }
-        fs.renameSync(oldFs, newFs);
+        await fs.promises.rename(oldFs, newFs);
     } catch (e: any) {
         if (e?.code === 'EPERM' || e?.code === 'EACCES') {
             const fwd = (s: string) => s.replace(/\\/g, '/');
@@ -744,7 +749,7 @@ async function renameAndRelink(vscodeAPI: any, uri?: vscode.Uri): Promise<void> 
     let skipped = 0;
     let failed = 0;
     for (const { linkFs, newTargetAbs } of inbound) {
-        const r = rewriteSymlinkTarget(vscodeAPI, linkFs, newTargetAbs);
+        const r = await rewriteSymlinkTarget(vscodeAPI, linkFs, newTargetAbs);
         if (r === 'ok') { ok++; }
         else if (r === 'elevated') { elevated++; }
         else if (r === 'skip') { skipped++; }

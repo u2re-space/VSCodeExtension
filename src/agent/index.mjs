@@ -11,6 +11,7 @@ import { readModelCatalog } from './models.mjs';
 import { createWorkspaceIo, defaultShell, executeProcessing } from './processing.mjs';
 import { createStore } from './store.mjs';
 import { agentHome, homeDirectories, loadFirstServeRecord, pidAlive, resolveEndpoint } from './endpoint.mjs';
+import { killTree, killTreeByPid } from '../fs/killtree.ts';
 import { AgentViewProvider } from './panel.mjs';
 import { budgetOfTurns, launchOutcome, readAgentSettings, serverCommands, shouldKillSpawnedPid, shouldReconnectAgent, spawnArgs, spawnEnv } from './settings.mjs';
 import { TOOL_CATEGORIES } from './protocol.mjs';
@@ -611,7 +612,7 @@ export async function agent(context) {
         // The environment of the machine — the keys of the house live in it, and the temp
         // of the house is in it too: the agent of the ACP writes its temporary files into
         // the RAM disk of the machine.
-        env: spawnEnv(process.env, settingsOf()),
+        env: await spawnEnv(process.env, settingsOf()),
         // The file system of the editor: the agent asks the **client** for the file, so
         // the model sees the unsaved buffer and not the file on the disk.
         readTextFile: async (path) => {
@@ -939,7 +940,7 @@ export async function agent(context) {
                 // The environment of the server is the environment of the machine: the
                 // keys of the house live in it, and the server names them in its config.
                 // An empty base took them away — and the server answered with `401`.
-                const env = spawnEnv(process.env, settings);
+                const env = await spawnEnv(process.env, settings);
                 const options = Object.keys(env).length > 0 ? { env } : undefined;
                 for (const command of candidates) {
                     if (cancelled()) {
@@ -1433,5 +1434,32 @@ export async function agent(context) {
             }
         });
     }
-    context.subscriptions.push({ dispose: () => { bus.close(); complete.close(); mcp.close(); void acp.close(); } });
+    context.subscriptions.push({
+        dispose: () => {
+            bus.close();
+            complete.close();
+            mcp.close();
+            void acp.close();
+            // **The server of the house goes down with the editor.** The extension
+            // started it — through the shell of the machine — and a server that lives after
+            // the editor is a server that nobody stops: it holds the port of the bus, it
+            // holds the file of the record, and the next editor meets the old one.
+            //
+            // The kill is **synchronous**: the editor is going down, and nothing may be
+            // awaited here. The tree goes with the child — the server is a script of
+            // PowerShell, and the script has a node of its own.
+            try {
+                const pid = ownPid ?? positivePid(child?.pid);
+                if (pid) { killTreeByPid(pid); }
+                if (child) {
+                    killTree(child);
+                    killHandle(child);
+                    child = null;
+                }
+                ownPid = null;
+            } catch {
+                /* the editor is going down anyway */
+            }
+        },
+    });
 }

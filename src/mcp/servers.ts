@@ -1,11 +1,12 @@
 //! use only TS types
 import type * as vscode from "vscode";
 import * as path from "path";
-import * as fs from "fs";
 import * as os from "os";
+import { readFile, writeFile, mkdir } from "fs/promises";
 
 import vscodePromise from "../imports/api.ts";
 import { serveHome } from "../agent/endpoint.mjs";
+import { MCP_PRESETS, presetServer } from "./presets.ts";
 
 /**
  * The home of the server of the agent: the folder that holds `mcp.json`.
@@ -52,11 +53,14 @@ export function mcpFile(): string {
  * A file that is not there is an empty list; a file that is broken is **broken** — the
  * caller has to know the difference, because a broken file must not be overwritten
  * silently.
+ *
+ * The file is read **asynchronously**: the editor is one thread, and the file is read
+ * while the user is doing something else.
  */
-export function readServers(file: string): { servers: McpServerEntry[]; broken: boolean } {
+export async function readServers(file: string): Promise<{ servers: McpServerEntry[]; broken: boolean }> {
     let raw = "";
     try {
-        raw = fs.readFileSync(file, "utf8");
+        raw = await readFile(file, "utf8");
     } catch {
         return { servers: [], broken: false };
     }
@@ -73,9 +77,9 @@ export function readServers(file: string): { servers: McpServerEntry[]; broken: 
 /**
  * Write the list of the servers.
  */
-export function writeServers(file: string, servers: McpServerEntry[]): void {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `${JSON.stringify({ servers }, null, 2)}\n`, "utf8");
+export async function writeServers(file: string, servers: McpServerEntry[]): Promise<void> {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, `${JSON.stringify({ servers }, null, 2)}\n`, "utf8");
 }
 
 /**
@@ -185,24 +189,65 @@ export function describeServer(entry: McpServerEntry): string {
 }
 
 /**
- * Add an arbitrary MCP server to the house.
+ * Add an MCP server to the house.
  *
- * The server may be a **program** (`npx -y @scope/server --flag value`) or an **address**
- * (`https://host/path` with a token and the headers). Everything the server of the house
- * understands is asked for: the program, the arguments, the environment, the folder, the
- * address, the token, the headers and the time.
+ * The server may be a **ready one** (WordPress, Figma, the browser, the files, GitHub — the
+ * fields it needs are asked for), a **program** (`npx -y @scope/server --flag value`) or an
+ * **address** (`https://host/path` with a token and the headers). Everything the server of
+ * the house understands is asked for: the program, the arguments, the environment, the
+ * folder, the address, the token, the headers and the time.
  */
 export async function addServer(): Promise<void> {
     const vscodeAPI: any = await vscodePromise;
 
+    /** Write the entry into the list of the house. */
+    const save = async (entry: McpServerEntry): Promise<void> => {
+        const file = mcpFile();
+        const { servers, broken } = await readServers(file);
+        if (broken) {
+            const answer = await vscodeAPI?.window?.showWarningMessage?.(
+                `The list of the MCP servers (${file}) is broken. Replace it with the new one?`,
+                { modal: true },
+                "Replace"
+            );
+            if (answer !== "Replace") { return; }
+        }
+        await writeServers(file, upsertServer(servers, entry));
+        vscodeAPI?.window?.showInformationMessage?.(
+            `The MCP server "${entry.name}" is in ${file}. Restart the agent to pick it up.`
+        );
+    };
+
     const kind = await vscodeAPI?.window?.showQuickPick?.(
         [
+            { label: "A ready server", description: "WordPress, Figma, the browser, the files, GitHub — the fields are asked for", kind: "preset" },
             { label: "A program of the machine", description: "npx, node, python — anything that speaks MCP over stdio", kind: "command" },
             { label: "An address", description: "A server of MCP over HTTP, with a token and the headers", kind: "url" },
         ],
         { placeHolder: "What kind of server?" }
     );
     if (!kind) { return; }
+
+    if (kind.kind === "preset") {
+        const picked = await vscodeAPI?.window?.showQuickPick?.(
+            MCP_PRESETS.map((preset) => ({ label: preset.title, description: preset.description, preset })),
+            { placeHolder: "Which server?" }
+        );
+        if (!picked) { return; }
+        const values: Record<string, string> = {};
+        for (const field of picked.preset.fields ?? []) {
+            const answer = await vscodeAPI?.window?.showInputBox?.({
+                prompt: field.label,
+                password: field.secret === true,
+                placeHolder: field.placeholder ?? "",
+            });
+            // Escape leaves the whole thing alone: nothing is written half-answered.
+            if (answer === undefined) { return; }
+            values[field.key] = String(answer);
+        }
+        await save(presetServer(picked.preset, values));
+        return;
+    }
 
     const name = await vscodeAPI?.window?.showInputBox?.({
         prompt: "The name of the server",
@@ -272,20 +317,7 @@ export async function addServer(): Promise<void> {
         if (Number.isSafeInteger(ms) && ms > 0) { entry.timeoutMs = ms; }
     }
 
-    const file = mcpFile();
-    const { servers, broken } = readServers(file);
-    if (broken) {
-        const answer = await vscodeAPI?.window?.showWarningMessage?.(
-            `The list of the MCP servers (${file}) is broken. Replace it with the new one?`,
-            { modal: true },
-            "Replace"
-        );
-        if (answer !== "Replace") { return; }
-    }
-    writeServers(file, upsertServer(servers, entry));
-    vscodeAPI?.window?.showInformationMessage?.(
-        `The MCP server "${entry.name}" is in ${file}. Restart the agent to pick it up.`
-    );
+    await save(entry);
 }
 
 /**
@@ -294,7 +326,7 @@ export async function addServer(): Promise<void> {
 export async function listServers(): Promise<void> {
     const vscodeAPI: any = await vscodePromise;
     const file = mcpFile();
-    const { servers, broken } = readServers(file);
+    const { servers, broken } = await readServers(file);
     if (broken) {
         vscodeAPI?.window?.showWarningMessage?.(`The list of the MCP servers (${file}) is broken.`);
         return;
@@ -318,7 +350,7 @@ export async function listServers(): Promise<void> {
 export async function removeServerCommand(): Promise<void> {
     const vscodeAPI: any = await vscodePromise;
     const file = mcpFile();
-    const { servers, broken } = readServers(file);
+    const { servers, broken } = await readServers(file);
     if (broken) {
         vscodeAPI?.window?.showWarningMessage?.(`The list of the MCP servers (${file}) is broken.`);
         return;
@@ -332,7 +364,7 @@ export async function removeServerCommand(): Promise<void> {
         { placeHolder: "Which server to remove?" }
     );
     if (!picked) { return; }
-    writeServers(file, removeServer(servers, picked.label));
+    await writeServers(file, removeServer(servers, picked.label));
     vscodeAPI?.window?.showInformationMessage?.(`The MCP server "${picked.label}" is gone.`);
 }
 

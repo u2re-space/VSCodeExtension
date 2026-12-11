@@ -691,6 +691,7 @@
                     "enum": [
                         "deepseek/deepseek-v4.1-flash",
                         "minimax/minimax-m3.1-flash",
+                        "minimax/minimax-m4",
                         "moonshotai/kimi-k3",
                         "moonshotai/kimi-k3.1-pro",
                         "google/gemini-4-hydrogen",
@@ -699,13 +700,19 @@
                         "anthropic/claude-haiku-5-5",
                         "qwen/qwen3.8-omni-flash",
                         "qwen/qwen3.8-flash",
+                        "qwen/qwen4-max",
+                        "qwen/qwen4-35b-a3b",
                         "z-ai/glm-5.3-flash",
+                        "z-ai/glm-5.4",
                         "x-ai/grok-4.7",
                         "gemini-3.8-flash",
                         "group:small",
                         "family:gpt",
                         "family:gemini",
-                        "family:claude"
+                        "family:claude",
+                        "family:minimax",
+                        "family:glm",
+                        "family:qwen"
                     ],
                     "default": "deepseek/deepseek-v4.1-flash",
                     "description": "The model of the ghost-text completion. It is separate from the model of the agent: the completion is a small action, and the agent does the work. Any other name works too — the server refuses the models it does not know. A group (`group:small`) or a family (`family:gemini`) lets the server pick the member that fits the work."

@@ -52,13 +52,13 @@ suite('The servers of MCP', () => {
         assert.deepEqual(parseHeaders('nonsense'), {});
     });
 
-    test('the list of the servers is kept whole', () => {
+    test('the list of the servers is kept whole', async () => {
         const dir = mkdtempSync(path.join(tmpdir(), 'vext-mcp-'));
         const file = path.join(dir, 'mcp.json');
-        assert.deepEqual(readServers(file), { servers: [], broken: false });
+        assert.deepEqual(await readServers(file), { servers: [], broken: false });
 
-        writeServers(file, [{ name: 'one', command: 'npx', args: ['-y', 'x'] }]);
-        const read = readServers(file);
+        await writeServers(file, [{ name: 'one', command: 'npx', args: ['-y', 'x'] }]);
+        const read = await readServers(file);
         assert.equal(read.broken, false);
         assert.equal(read.servers.length, 1);
 
@@ -74,7 +74,7 @@ suite('The servers of MCP', () => {
 
         // A broken file is a broken file, and not an empty list.
         writeFileSync(file, '{ broken', 'utf8');
-        assert.equal(readServers(file).broken, true);
+        assert.equal((await readServers(file)).broken, true);
     });
 
     test('the server is described by its program', () => {
@@ -84,7 +84,7 @@ suite('The servers of MCP', () => {
 });
 
 suite('The packs of the skills', () => {
-    test('the pack of a folder is found by its SKILL.md', () => {
+    test('the pack of a folder is found by its SKILL.md', async () => {
         const root = mkdtempSync(path.join(tmpdir(), 'vext-skills-'));
         const dir = path.join(root, '.agents', 'skills', 'my-pack');
         mkdirSync(dir, { recursive: true });
@@ -93,13 +93,13 @@ suite('The packs of the skills', () => {
             '---\nname: my-pack\ndescription: What the pack teaches.\n---\nThe body.\n',
             'utf8',
         );
-        const packs = packsOf(path.join(root, '.agents', 'skills'));
+        const packs = await packsOf(path.join(root, '.agents', 'skills'));
         assert.equal(packs.length, 1);
         assert.equal(packs[0].name, 'my-pack');
         assert.equal(packs[0].description, 'What the pack teaches.');
     });
 
-    test('a linked pack is a pack too', () => {
+    test('a linked pack is a pack too', async () => {
         const root = mkdtempSync(path.join(tmpdir(), 'vext-skills-link-'));
         const source = path.join(root, 'source');
         mkdirSync(source, { recursive: true });
@@ -111,7 +111,7 @@ suite('The packs of the skills', () => {
         } catch {
             return; // the machine does not allow the links
         }
-        const packs = packsOf(dir);
+        const packs = await packsOf(dir);
         assert.equal(packs.length, 1);
         assert.equal(packs[0].name, 'linked');
     });
@@ -124,12 +124,12 @@ suite('The packs of the skills', () => {
         assert.ok(folders.some((dir) => dir.endsWith('/.claude/skills')), 'the layout of Claude Code');
     });
 
-    test('the packs of the project win over the packs of the home', () => {
+    test('the packs of the project win over the packs of the home', async () => {
         const root = mkdtempSync(path.join(tmpdir(), 'vext-skills-win-'));
         const dir = path.join(root, '.agents', 'skills', 'shared');
         mkdirSync(dir, { recursive: true });
         writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: shared\ndescription: The one of the project.\n---\n', 'utf8');
-        const packs = installedSkills(root);
+        const packs = await installedSkills(root);
         const found = packs.find((pack) => pack.name === 'shared');
         assert.ok(found, 'the pack is found');
         assert.equal(found.kind, 'project');

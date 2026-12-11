@@ -15,32 +15,32 @@ import { machinePath, resetMachinePath, withMachinePath } from '../src/fs/machin
 import { extensionHostArgs, editorProgram, EXTENSION_HOST_PORT } from '../src/debug/debugger.ts';
 
 suite('The PATH of the machine', () => {
-    test('the machine answers with its own PATH', () => {
+    test('the machine answers with its own PATH', async () => {
         resetMachinePath();
-        const path = machinePath();
+        const path = await machinePath();
         assert.ok(typeof path === 'string');
         assert.ok(path.length > 0, 'the machine has a PATH');
     });
 
-    test('the PATH of the machine holds the programs of the machine', () => {
+    test('the PATH of the machine holds the programs of the machine', async () => {
         resetMachinePath();
-        const entries = machinePath().split(';').map((item) => item.trim().toLowerCase());
+        const entries = (await machinePath()).split(';').map((item) => item.trim().toLowerCase());
         // The programs of npm are on the machine of the user: the house starts them.
         const hasNpm = entries.some((item) => item.includes('npm'));
         assert.ok(hasNpm || entries.length > 0);
     });
 
-    test('the environment of a child keeps the rest of the environment', () => {
+    test('the environment of a child keeps the rest of the environment', async () => {
         resetMachinePath();
-        const env = withMachinePath({ HOME: 'C:\\Users\\u', PATH: 'C:\\old' });
+        const env = await withMachinePath({ HOME: 'C:\\Users\\u', PATH: 'C:\\old' });
         assert.equal(env.HOME, 'C:\\Users\\u');
         assert.ok(env.PATH && env.PATH !== 'C:\\old', 'the PATH of the machine is in front');
     });
 
-    test('the PATH is remembered until it is forgotten', () => {
+    test('the PATH is remembered until it is forgotten', async () => {
         resetMachinePath();
-        const first = machinePath();
-        assert.equal(machinePath(), first, 'the second read is the same answer');
+        const first = await machinePath();
+        assert.equal(await machinePath(), first, 'the second read is the same answer');
         resetMachinePath();
     });
 });

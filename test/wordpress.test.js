@@ -206,13 +206,13 @@ suite('The MCP of a live WordPress', () => {
         const dir = await mkdtemp(path.join(os.tmpdir(), 'vext-mcp-'));
         try {
             const file = path.join(dir, 'mcp.json');
-            assert.deepEqual(readMcpServers(file), { servers: [], broken: false });
-            writeMcpServers(file, [{ name: 'a', command: 'x' }]);
-            const read = readMcpServers(file);
+            assert.deepEqual(await readMcpServers(file), { servers: [], broken: false });
+            await writeMcpServers(file, [{ name: 'a', command: 'x' }]);
+            const read = await readMcpServers(file);
             assert.equal(read.broken, false);
             assert.equal(read.servers.length, 1);
             await writeFile(file, '{ broken', 'utf8');
-            assert.equal(readMcpServers(file).broken, true);
+            assert.equal((await readMcpServers(file)).broken, true);
         } finally {
             await rm(dir, { recursive: true, force: true });
         }

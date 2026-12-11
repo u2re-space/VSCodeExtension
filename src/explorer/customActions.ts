@@ -227,7 +227,7 @@ async function runAction(index: (typeof ACTION_IDS)[number], uri?: vscode.Uri): 
             // The PATH of the machine as it is now, and the temp of the house: the RAM
             // disk of the machine, when it has one. The environment of the action is the
             // answer of the user, and it wins.
-            ...withMachinePath(),
+            ...(await withMachinePath()),
             ...tempEnv(readTempDir((key: string) => vscodeAPI.workspace.getConfiguration().get(key))),
             ...(config.env ?? {}),
         }

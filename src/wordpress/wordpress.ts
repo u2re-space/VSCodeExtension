@@ -303,7 +303,7 @@ export async function setupWordPressMcp(): Promise<void> {
 
     const server = wordpressMcpServer(picked.scenario, { url, username, password, jwt });
     const file = mcpFile();
-    const { servers, broken } = readServers(file);
+    const { servers, broken } = await readServers(file);
     if (broken) {
         const answer = await vscodeAPI?.window?.showWarningMessage?.(
             `The list of the MCP servers (${file}) is broken. Replace it with the new one?`,
@@ -312,7 +312,7 @@ export async function setupWordPressMcp(): Promise<void> {
         );
         if (answer !== "Replace") { return; }
     }
-    writeServers(file, upsertServer(servers, server));
+    await writeServers(file, upsertServer(servers, server));
     vscodeAPI?.window?.showInformationMessage?.(
         `WordPress: the MCP server "${server.name}" is in ${file}. Restart the agent to pick it up.`
     );

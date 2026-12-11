@@ -40,7 +40,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { withMachinePath } from '../fs/machine-path.ts';
+import { killTree } from '../fs/killtree.ts';
 
 /** The version of the protocol the house speaks. */
 export const ACP_PROTOCOL_VERSION = 1;
@@ -173,7 +173,9 @@ export function createAcpClient({
     command = 'ai-serve',
     args = ['acp'],
     cwd = process.cwd(),
-    env = withMachinePath(),
+    // The environment of the agent. The house gives it the PATH of the machine as it is
+    // now — the caller asks the machine for it, and the answer travels here.
+    env = process.env,
     spawn = null,
     readTextFile = null,
     writeTextFile = null,
@@ -607,7 +609,7 @@ export function createAcpClient({
             }
             if (child) {
                 try {
-                    child.kill();
+                    killTree(child);
                 } catch {
                     /* the agent is gone */
                 }

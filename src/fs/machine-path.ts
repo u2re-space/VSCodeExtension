@@ -1,5 +1,6 @@
 //! use only TS types
-import { execFileSync } from "child_process";
+import { execFile } from "child_process";
+import path from "path";
 
 /**
  * The PATH of the machine **as it is now**.
@@ -15,79 +16,77 @@ import { execFileSync } from "child_process";
  * old entries stay (a program of the session of the editor may be there), and the new ones
  * come first.
  *
+ * **The read is asynchronous.** The machine is asked through a process, and a process that
+ * is waited for synchronously holds the thread of the editor until it answers: the editor
+ * is one thread, and it has the whole house of the user to run. So the question goes out,
+ * and the editor goes on with its work.
+ *
  * The answer is cached: the PATH changes when the user installs something, and the editor
  * reads it once per session. A reload of the window reads it again.
  */
 
-/** The PATH of the machine, or an empty string when it cannot be read. */
-let cachedPath: string | null = null;
+/** The answer of the machine, or the promise of it while it is being read. */
+let cachedRead: Promise<string> | null = null;
 
 /**
  * Read the PATH of the machine from the registry (Windows) or from the login shell.
  *
- * @param {object} env the environment of the editor
- * @returns {string} the PATH, or an empty string
+ * @returns {Promise<string>} the PATH, or an empty string
  */
-function readMachinePath(): string {
+function readMachinePath(): Promise<string> {
     if (process.platform === "win32") {
-        try {
-            const script = [
-                "[Environment]::GetEnvironmentVariable('Path','Machine')",
-                "[Environment]::GetEnvironmentVariable('Path','User')",
-            ].join("; ';' ; ");
-            const out = execFileSync(
+        const script = [
+            "[Environment]::GetEnvironmentVariable('Path','Machine')",
+            "[Environment]::GetEnvironmentVariable('Path','User')",
+        ].join("; ';' ; ");
+        return new Promise((resolve) => {
+            execFile(
                 "powershell.exe",
                 ["-NoProfile", "-NonInteractive", "-Command", script],
-                { encoding: "utf8", timeout: 15000, windowsHide: true }
+                { encoding: "utf8", timeout: 15000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+                (error, stdout) => { resolve(error ? "" : String(stdout ?? "").trim()); }
             );
-            return String(out ?? "").trim();
-        } catch {
-            return "";
-        }
-    }
-    try {
-        const out = execFileSync("/bin/sh", ["-lc", "printf %s \"$PATH\""], {
-            encoding: "utf8",
-            timeout: 10000,
         });
-        return String(out ?? "").trim();
-    } catch {
-        return "";
     }
+    return new Promise((resolve) => {
+        execFile(
+            "/bin/sh",
+            ["-lc", "printf %s \"$PATH\""],
+            { encoding: "utf8", timeout: 10000, maxBuffer: 4 * 1024 * 1024 },
+            (error, stdout) => { resolve(error ? "" : String(stdout ?? "").trim()); }
+        );
+    });
 }
 
 /**
  * The PATH of the machine as it is now.
  *
  * @param {object} env the environment of the editor
- * @returns {string} the PATH of the machine and of the user, or an empty string
+ * @returns {Promise<string>} the PATH of the machine and of the user
  */
-export function machinePath(env: Record<string, string | undefined> = process.env): string {
-    if (cachedPath !== null) { return cachedPath; }
+export async function machinePath(env: Record<string, string | undefined> = process.env): Promise<string> {
+    if (!cachedRead) { cachedRead = readMachinePath(); }
+    const fresh = await cachedRead;
     const current = String(env?.PATH ?? env?.Path ?? "");
-    const fresh = readMachinePath();
-    if (!fresh) {
-        // The machine did not answer: the PATH of the editor is the best we have.
-        cachedPath = "";
-        return cachedPath;
-    }
+    // The machine did not answer: the PATH of the editor is the best we have.
+    if (!fresh) { return current; }
+    const separator = path.delimiter;
     const seen = new Set<string>();
     const parts: string[] = [];
-    for (const entry of `${fresh};${current}`.split(/[;]/)) {
+    for (const entry of `${fresh}${separator}${current}`.split(separator)) {
         const dir = entry.trim();
         if (!dir || seen.has(dir)) { continue; }
         seen.add(dir);
         parts.push(dir);
     }
-    cachedPath = parts.join(";");
-    return cachedPath;
+    return parts.join(separator);
 }
 
 /**
  * Forget the cached PATH — the next read asks the machine again.
  */
 export function resetMachinePath(): void {
-    cachedPath = null;
+    cachedRead = null;
 }
 
 /**
@@ -97,10 +96,10 @@ export function resetMachinePath(): void {
  * and the settings of the editor are put on top of it by the caller.
  *
  * @param {object} env the environment of the editor
- * @returns {Record<string, string | undefined>}
+ * @returns {Promise<Record<string, string | undefined>>}
  */
-export function withMachinePath(env: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
-    const fresh = machinePath(env);
+export async function withMachinePath(env: Record<string, string | undefined> = process.env): Promise<Record<string, string | undefined>> {
+    const fresh = await machinePath(env);
     if (!fresh) { return { ...env }; }
     return { ...env, PATH: fresh, Path: fresh };
 }

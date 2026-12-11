@@ -3,6 +3,7 @@ import type * as vscode from "vscode";
 import * as path from "path";
 import * as fs from "fs";
 import * as os from "os";
+import { readdir, readFile } from "fs/promises";
 
 import vscodePromise from "../imports/api.ts";
 import { withMachinePath } from "../fs/machine-path.ts";
@@ -52,12 +53,15 @@ export const SKILL_LAYOUTS = [
 
 /**
  * The packs of a folder: the name of every pack and the path of its file.
+ *
+ * The folder is read **asynchronously**: the editor is one thread, and a folder of packs
+ * may hold a hundred of them.
  */
-export function packsOf(dir: string): Array<{ name: string; path: string; description: string }> {
+export async function packsOf(dir: string): Promise<Array<{ name: string; path: string; description: string }>> {
     const out: Array<{ name: string; path: string; description: string }> = [];
     let entries: fs.Dirent[] = [];
     try {
-        entries = fs.readdirSync(dir, { withFileTypes: true });
+        entries = await readdir(dir, { withFileTypes: true });
     } catch {
         return out;
     }
@@ -66,7 +70,7 @@ export function packsOf(dir: string): Array<{ name: string; path: string; descri
         const file = path.join(dir, entry.name, "SKILL.md");
         let text = "";
         try {
-            text = fs.readFileSync(file, "utf8").slice(0, 4096);
+            text = (await readFile(file, "utf8")).slice(0, 4096);
         } catch {
             continue;
         }
@@ -94,11 +98,11 @@ export function skillFolders(root: string): Array<{ dir: string; kind: string }>
 /**
  * The packs of the project and of the home, with the folder they live in.
  */
-export function installedSkills(root: string): Array<{ name: string; kind: string; dir: string; description: string }> {
+export async function installedSkills(root: string): Promise<Array<{ name: string; kind: string; dir: string; description: string }>> {
     const out: Array<{ name: string; kind: string; dir: string; description: string }> = [];
     const seen = new Set<string>();
     for (const folder of skillFolders(root)) {
-        for (const pack of packsOf(folder.dir)) {
+        for (const pack of await packsOf(folder.dir)) {
             if (seen.has(pack.name)) { continue; }
             seen.add(pack.name);
             out.push({ ...pack, kind: folder.kind, dir: folder.dir });
@@ -154,13 +158,16 @@ export async function installSkills(root: string, options: {
         ...scope,
     ];
     const windows = process.platform === "win32";
+    // The PATH of the machine is asked for in the background: the editor is one thread,
+    // and it must not wait for the machine.
+    const env = { ...(await withMachinePath()) };
     return await new Promise((resolve) => {
         const child = execFile(
             "npx",
             windows ? args.map(windowsQuote) : args,
             {
                 cwd: root,
-                env: { ...withMachinePath() },
+                env,
                 shell: windows,
                 windowsHide: true,
             },
@@ -250,7 +257,7 @@ export async function listSkills(): Promise<void> {
     const vscodeAPI: any = await vscodePromise;
     const folders = vscodeAPI?.workspace?.workspaceFolders ?? [];
     const root = folders.length ? folders[0].uri.fsPath : process.cwd();
-    const packs = installedSkills(root);
+    const packs = await installedSkills(root);
     if (!packs.length) {
         vscodeAPI?.window?.showInformationMessage?.("There are no skill packs here yet.");
         return;
