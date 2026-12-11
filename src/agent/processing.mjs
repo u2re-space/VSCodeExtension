@@ -401,6 +401,37 @@ function describeType(type) {
     };
 }
 
+/**
+ * The state of a path **with the link followed**.
+ *
+ * `vscode.workspace.fs.stat` reports a link as a link and says nothing about what is
+ * behind it, while `readFile` follows it and returns the bytes of the target. So the
+ * question «what is it — a file, a folder? — and how big is it?» has to be asked of the
+ * **target**, and the answer is the one the reading will really meet.
+ *
+ * @param {object} io the file system of the run
+ * @param {string} abs the absolute path
+ * @returns {Promise<{ isFile: boolean, isDirectory: boolean, isSymbolicLink: boolean, size: number }|null>}
+ */
+async function statFollowed(io, abs) {
+    const info = await io.stat(abs);
+    if (!info?.isSymbolicLink) {
+        return info;
+    }
+    // **A link is not a reason to refuse.** A link that stays inside the project is a part
+    // of the project: a link to a file beside its copy, a link to a folder of the same
+    // workspace. `resolveInside` has already checked where the link leads — it is read
+    // here, with the bytes, and the kind is the kind of the target.
+    try {
+        const real = await io.realpath(abs);
+        const target = await io.stat(real);
+        if (target) {
+            return { ...target, isSymbolicLink: false };
+        }
+    } catch { /* the link is broken: it stays a link, and the caller refuses it */ }
+    return info;
+}
+
 function chosenShell(value) {
     if (value === null || value === undefined || value === '') {
         return null;
@@ -918,14 +949,20 @@ export function createWorkspaceIo(vscode, root) {
                         // keeps its projects beside the workspace and links to them, and the
                         // preload has to go into them — otherwise the memory of the run
                         // holds nothing of the projects of the house. The link is followed
-                        // when it is directly under the root of the walk; a link to a file
-                        // is not: the listing of it fails and the walk goes on.
+                        // when it is directly under the root of the walk.
                         if (!prefix) {
                             await walk(abs, relative, depth + 1);
+                            continue;
                         }
-                        continue;
-                    }
-                    if (entry.isDirectory) {
+                        // **A link to a file is a file.** The guard of the paths has already
+                        // checked where the link leads, so a link inside the project goes
+                        // into the memory of the run like the file it names — and the model
+                        // reads it from the memory, without touching the disk.
+                        const linked = await statFollowed(this, abs);
+                        if (!linked?.isFile) {
+                            continue;
+                        }
+                    } else if (entry.isDirectory) {
                         // The noisy folders are not the code of the project.
                         if (PRELOAD_SKIP.test(entry.name)) {
                             continue;
@@ -936,8 +973,7 @@ export function createWorkspaceIo(vscode, root) {
                         }
                         await walk(abs, relative, depth + 1);
                         continue;
-                    }
-                    if (!entry.isFile) {
+                    } else if (!entry.isFile) {
                         continue;
                     }
                     // The memory is full: the file stays on the disk, and it is marked.
@@ -1085,12 +1121,14 @@ export function createWorkspaceIo(vscode, root) {
 }
 
 async function loadText(io, abs, rel, fileArg, maxBytes) {
-    const info = await io.stat(abs);
+    // **The link is followed, not refused.** A link inside the project is a part of the
+    // project — the guard of the paths has already checked where it leads.
+    const info = await statFollowed(io, abs);
     if (!info) {
         throw new Error(`Файл не найден: ${fileArg}`);
     }
     if (info.isSymbolicLink) {
-        throw new Error(`Путь через символическую ссылку выходит за рабочий каталог: ${rel}`);
+        throw new Error(`Символическая ссылка не читается: ${rel}`);
     }
     if (!info.isFile) {
         throw new Error(`Не файл: ${fileArg}`);
@@ -1162,13 +1200,20 @@ async function listFiles(args, io, signal) {
                 // to go into them — otherwise the panel shows a link and nothing else.
                 //
                 // The link is followed when it is directly under the root of the walk: a
-                // link deeper may lead anywhere. A link to a file is not followed: the
-                // listing of it fails and the walk goes on.
+                // link deeper may lead anywhere.
                 if (!prefix) {
                     lines.push(`${relative}/`);
                     if (level < depth) {
                         await walk(joinPath(current, entry.name), relative, level + 1);
                     }
+                    continue;
+                }
+                // **A link to a file is a file.** The guard of the paths has already checked
+                // where the link leads, so a link inside the project is shown with the size
+                // of its target — and the model reads it like any other file.
+                const linked = await statFollowed(io, joinPath(current, entry.name));
+                if (linked?.isFile) {
+                    lines.push(`${relative}  (${formatBytes(linked.size)})`);
                     continue;
                 }
                 lines.push(`${relative}  (symlink)`);
@@ -1200,12 +1245,16 @@ async function readFileTool(args, io) {
     // The memory of the file comes **first**: the file is in it — the preload put it
     // there — and the answer comes from the memory, without touching the disk.
     const remembered = io.readMemory?.get(rel);
-    const info = remembered?.content ? { size: remembered.size, isFile: true, isDirectory: false, isSymbolicLink: false } : await io.stat(abs);
+    // **The link is followed, not refused.** A link inside the project is a part of the
+    // project — the guard of the paths has already checked where it leads.
+    const info = remembered?.content
+        ? { size: remembered.size, isFile: true, isDirectory: false, isSymbolicLink: false }
+        : await statFollowed(io, abs);
     if (!info) {
         throw new Error(`Файл не найден: ${file}`);
     }
     if (info.isSymbolicLink) {
-        throw new Error(`Путь через символическую ссылку выходит за рабочий каталог: ${rel}`);
+        throw new Error(`Символическая ссылка не читается: ${rel}`);
     }
     if (!info.isFile) {
         throw new Error(`Не файл: ${file}`);
@@ -1319,7 +1368,15 @@ async function searchFiles(args, io, signal) {
                 await walk(joinPath(current, entry.name), relative);
                 continue;
             }
-            if (!entry.isFile || SEARCH_SKIP.test(entry.name)) {
+            // **A link to a file is a file.** The guard of the paths has already checked
+            // where the link leads, so a link inside the project is read like the file it
+            // names — and a search that skipped it would say that the project is empty.
+            if (entry.isSymbolicLink) {
+                const linked = await statFollowed(io, joinPath(current, entry.name));
+                if (!linked?.isFile || SEARCH_SKIP.test(entry.name)) {
+                    continue;
+                }
+            } else if (!entry.isFile || SEARCH_SKIP.test(entry.name)) {
                 continue;
             }
             if (names && !names.test(entry.name) && !names.test(relative)) {
@@ -1342,7 +1399,7 @@ async function searchFiles(args, io, signal) {
                 continue;
             }
             const full = joinPath(current, entry.name);
-            const info = await io.stat(full);
+            const info = await statFollowed(io, full);
             if (!info?.isFile || info.size > SEARCH_FILE_LIMIT) {
                 continue;
             }
@@ -1535,12 +1592,13 @@ async function copyPath(args, io) {
     if (isInside(from.abs, to.abs) || isInside(to.abs, from.abs)) {
         throw new Error('Копирование папки в саму себя запрещено.');
     }
-    const info = await io.stat(from.abs);
+    // **The link is followed, not refused**: the copy takes the bytes of the target.
+    const info = await statFollowed(io, from.abs);
     if (!info) {
         throw new Error(`Файл не найден: ${source}`);
     }
     if (info.isSymbolicLink) {
-        throw new Error(`Путь через символическую ссылку выходит за рабочий каталог: ${from.rel}`);
+        throw new Error(`Символическая ссылка не копируется: ${from.rel}`);
     }
     const existing = await io.stat(to.abs);
     if (existing) {
