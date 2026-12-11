@@ -917,6 +917,59 @@ body.agent-body input {
     flex: 0 0 auto;
 }
 
+/*
+ * A long conversation is drawn only where it is seen.
+ *
+ * A dialog of an agent grows without a bound: a hundred messages, a hundred cards of the
+ * tools, each with its arguments and its output. The browser lays out and paints **every**
+ * block of such a history, and a history of a day of work is a history the panel scrolls
+ * through with a lag.
+ *
+ * `content-visibility: auto` tells the browser to skip the layout and the paint of a block
+ * that is outside the viewport of the scrolling container, and to do that work when the
+ * block comes close to it. The search by the page, the selection and the accessibility tree
+ * are not touched: the content is still there, it is only not drawn yet.
+ *
+ * **The placeholder is mandatory.** Without `contain-intrinsic-size` a skipped block is
+ * laid out as if it were empty, and the history collapses to nothing: the scrollbar jumps
+ * and the position is lost. The `auto <length>` pair gives the browser a size to hold the
+ * place with — and the `auto` makes it **remember the real size** once the block has been
+ * drawn, so a history that was read once keeps its true height when it goes out of sight
+ * again. The width is `none`: the block takes the width of the column, as it always did.
+ *
+ * **Only the heavy blocks.** The message of the agent is a document — the markdown of it,
+ * its code, its tables; the card of a tool carries the arguments and the output. The line
+ * of the log is one line: a placeholder of a screen would be a bigger lie than the truth,
+ * and the question of the agent is a thing the user must answer — it is never skipped.
+ *
+ * **The last block is never skipped.** The answer of the agent comes in pieces, and the
+ * panel scrolls to the bottom on every piece. A block that is skipped cannot report its
+ * height, so the scroll would jump. The block that is being written is always on screen —
+ * the one that must stay drawn is the one the user is reading.
+ *
+ * `content-visibility` is ignored by a browser that does not know it: the history is drawn
+ * whole, as it was before. The gain is lost there, and nothing else changes.
+ */
+.agent-log > .agent-msg {
+    content-visibility: auto;
+    contain-intrinsic-size: auto none auto 6rem;
+}
+
+.agent-log > .agent-tool {
+    content-visibility: auto;
+    contain-intrinsic-size: auto none auto 8rem;
+}
+
+.agent-log > .agent-reasoning {
+    content-visibility: auto;
+    /* Folded, the thinking is one line; opened, it is a document. */
+    contain-intrinsic-size: auto none auto 3rem;
+}
+
+.agent-log > :last-child {
+    content-visibility: visible;
+}
+
 .agent-empty {
     margin: auto;
     text-align: center;
