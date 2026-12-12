@@ -1,5 +1,6 @@
 import { PROCESSABLE, TOOL_ALIASES } from './protocol.mjs';
 import { fragmentOf, stateBlock } from './file-state.mjs';
+import { buildPatch } from './diff.mjs';
 import { withMachinePath } from '../fs/machine-path.ts';
 import { resolveRealPathOrSelf } from '../fs/realpath.ts';
 
@@ -1519,6 +1520,11 @@ async function writeFileTool(args, io) {
             + stateOf(rel, args.content, 'Файл как он есть теперь'),
         summary: `${created ? '+' : '~'} ${rel}`,
         changes: [{ op: created ? 'create' : 'overwrite', path: rel }],
+        // **The difference of the file.** It is for the panel, not for the model: the
+        // answer of the tool goes to the model as `output`, and the frame of the result
+        // takes only the output, the summary and the changes — so the difference costs the
+        // model nothing.
+        diff: buildPatch({ path: rel, op: created ? 'create' : 'overwrite', before, after: args.content }),
     };
 }
 
@@ -1568,6 +1574,8 @@ async function replaceInFile(args, io) {
             + stateOf(rel, updated, 'Файл как он есть теперь', { anchor: args.replacement }),
         summary: `~ ${rel}`,
         changes: [{ op: 'edit', path: rel }],
+        // The difference of the file: for the panel, not for the model.
+        diff: buildPatch({ path: rel, op: 'edit', before: text, after: updated }),
     };
 }
 
@@ -1605,10 +1613,14 @@ async function copyPath(args, io) {
         throw new Error(`Путь уже существует: ${to.rel}`);
     }
     await io.copy(from.abs, to.abs, { isDirectory: Boolean(info.isDirectory) });
+    // A file that was copied is a new file: the panel shows what appeared in it. A tree
+    // has no text of its own, and the difference of a tree is not a difference of lines.
+    const copied = info.isDirectory ? '' : await readQuiet(io, from.abs);
     return {
         output: `Скопировано ${from.rel} → ${to.rel}.`,
         summary: `⧉ ${to.rel}`,
         changes: [{ op: 'create', path: to.rel }],
+        diff: info.isDirectory ? null : buildPatch({ path: to.rel, op: 'create', before: '', after: copied }),
     };
 }
 
@@ -1624,8 +1636,16 @@ async function deleteFileTool(args, io) {
     if (!info.isFile) {
         throw new Error('Удалять можно только файлы (не каталоги).');
     }
+    // The text of the file before it is gone: the panel shows what was removed.
+    const before = await readQuiet(io, abs);
     await io.deleteFile(abs);
-    return { output: `Удалён ${rel}.`, summary: `- ${rel}`, changes: [{ op: 'delete', path: rel }] };
+    io.readMemory?.delete(rel);
+    return {
+        output: `Удалён ${rel}.`,
+        summary: `- ${rel}`,
+        changes: [{ op: 'delete', path: rel }],
+        diff: buildPatch({ path: rel, op: 'delete', before, after: '' }),
+    };
 }
 
 async function runCommandTool(args, io, signal) {

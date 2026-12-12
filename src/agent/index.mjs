@@ -9,6 +9,7 @@ import { createMcpClient } from './mcpclient.mjs';
 import { mcpServerConfiguration } from './mcpconfig.mjs';
 import { readModelCatalog } from './models.mjs';
 import { createWorkspaceIo, defaultShell, executeProcessing } from './processing.mjs';
+import { briefRows } from './diff.mjs';
 import { createStore } from './store.mjs';
 import { agentHome, homeDirectories, loadFirstServeRecord, pidAlive, resolveEndpoint } from './endpoint.mjs';
 import { killTree, killTreeByPid } from '../fs/killtree.ts';
@@ -310,7 +311,23 @@ export async function agent(context) {
      */
     let dialog = null;
 
-    /** The part of the dialog that the message of the panel makes. */
+    /**
+     * The whole patches of the changes of this session.
+     *
+     * The panel shows the short view of a difference at once, and asks for the whole of it
+     * when the user wants to read it. The whole patch stays here — it may be large, and it
+     * must not travel to the page until it is asked for. The store is bounded: the patches
+     * of the old changes go away, and the panel says so when the user asks for one.
+     */
+    const patches = new Map();
+    let patchCounter = 0;
+    const PATCH_LIMIT = 40;
+
+    /**
+     * The part of the dialog that the message of the panel makes.
+     * @param {object} message
+     * @returns {object|null}
+     */
     const partOf = (message) => {
         if (!message || typeof message.type !== 'string') {
             return null;
@@ -332,6 +349,22 @@ export async function agent(context) {
                 summary: message.summary ?? '',
                 ok: message.ok !== false,
                 changes: Array.isArray(message.changes) ? message.changes : [],
+            };
+        }
+        if (message.type === 'diff' && typeof message.path === 'string') {
+            // The short view of the difference goes into the memory of the dialog: the
+            // whole patch may be large, and the state of the extension is not a warehouse.
+            return {
+                kind: 'diff',
+                id: String(message.id ?? ''),
+                path: message.path,
+                op: String(message.op ?? 'edit'),
+                added: Number(message.added) || 0,
+                removed: Number(message.removed) || 0,
+                rows: Array.isArray(message.rows) ? message.rows : [],
+                more: Number(message.more) || 0,
+                coarse: message.coarse === true,
+                truncated: message.truncated === true,
             };
         }
         return null;
@@ -380,6 +413,44 @@ export async function agent(context) {
         for (const webview of views) {
             webview.postMessage(message);
         }
+    };
+
+    /**
+     * Show the difference of a change of a file in the panel.
+     *
+     * The tool that wrote the file knows the text as it was and the text as it became, and
+     * the difference of the two is what the user wants to see: the short view at once, and
+     * the whole patch when it is asked for. The difference never goes to the model — the
+     * answer of the tool is its `output`, and the frame of the result takes only that.
+     *
+     * @param {object} result the answer of a tool of the editor
+     * @returns {void}
+     */
+    const publishDiff = (result) => {
+        const patch = result?.diff;
+        // Nothing changed, or nothing to show: a file that was written as it was.
+        if (!patch || !Array.isArray(patch.rows) || (!patch.added && !patch.removed)) {
+            return;
+        }
+        patchCounter += 1;
+        const id = `diff-${patchCounter}`;
+        patches.set(id, patch);
+        while (patches.size > PATCH_LIMIT) {
+            patches.delete(patches.keys().next().value);
+        }
+        const brief = briefRows(patch);
+        post({
+            type: 'diff',
+            id,
+            path: patch.path,
+            op: patch.op,
+            added: patch.added,
+            removed: patch.removed,
+            rows: brief.rows,
+            more: brief.more,
+            coarse: patch.coarse === true,
+            truncated: patch.truncated === true,
+        });
     };
 
     /**
@@ -558,7 +629,10 @@ export async function agent(context) {
                 return executeProcessing(frame, { root: '' }, signal);
             }
             // The file system of the run: one for the whole run, with the memory of it.
-            return executeProcessing(frame, await runFileSystem(root), signal);
+            const result = await executeProcessing(frame, await runFileSystem(root), signal);
+            // A file that was written: the panel shows what changed in it.
+            publishDiff(result);
+            return result;
         },
         onApproval: async ({ name, args }) => {
             const category = toolCategory(name);
@@ -629,6 +703,8 @@ export async function agent(context) {
             if (result?.error) {
                 throw new Error(result.error);
             }
+            // A file that was written: the panel shows what changed in it.
+            publishDiff(result);
         },
         onMessage: (message) => post(message),
         onStatus: (detail) => {
@@ -696,6 +772,19 @@ export async function agent(context) {
         }
         if (message.type === 'log') {
             trace(`log(${message.level ?? 'info'}): ${String(message.text ?? '').slice(0, 300)}`);
+            return;
+        }
+        if (message.type === 'diff') {
+            // The change of a file: the trace keeps the short view of it, so the channel
+            // of the output reads like the log of the work.
+            trace(`diff ${message.op} ${message.path}: +${message.added} −${message.removed}`);
+            for (const row of Array.isArray(message.rows) ? message.rows : []) {
+                const mark = row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : ' ';
+                trace(`  ${mark} ${String(row.text ?? '').slice(0, 300)}`);
+            }
+            if (message.more) {
+                trace(`  … and ${message.more} rows more`);
+            }
             return;
         }
         if (message.type === 'status') {
@@ -1215,6 +1304,22 @@ export async function agent(context) {
                 // The question of the user begins the dialog: it is what the panel
                 // shows, and what the memory keeps.
                 beginDialog(message.text);
+                return;
+            }
+            if (message.type === 'diffFull') {
+                // The panel asks for the whole patch of a change. It travels only when it
+                // is asked for: a patch of a big file is heavy, and most of them are never
+                // opened. A patch that is gone (the store is bounded) answers with nothing,
+                // and the panel says that the whole difference is no longer there.
+                const id = String(message.id ?? '');
+                const patch = patches.get(id);
+                post({
+                    type: 'diffFull',
+                    id,
+                    rows: patch ? patch.rows : null,
+                    coarse: patch?.coarse === true,
+                    truncated: patch?.truncated === true,
+                });
                 return;
             }
             if (message.type === 'quick') {

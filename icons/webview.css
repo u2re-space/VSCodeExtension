@@ -127,6 +127,13 @@
     --warning: var(--vscode-editorWarning-foreground, #cca700);
     --error: var(--vscode-editorError-foreground, #f14c4c);
     --code-bg: var(--vscode-textCodeBlock-background, rgba(255, 255, 255, 0.04));
+    /* The colours of a difference are the colours of the diff editor of the workbench:
+       what was added is green, what was removed is red, and the parts of a line that
+       changed are a stronger shade of the same colour. */
+    --diff-add-bg: var(--vscode-diffEditor-insertedLineBackground, color-mix(in srgb, var(--success, #73c991) 16%, transparent));
+    --diff-del-bg: var(--vscode-diffEditor-removedLineBackground, color-mix(in srgb, var(--error, #f14c4c) 16%, transparent));
+    --diff-add-part: var(--vscode-diffEditor-insertedTextBackground, color-mix(in srgb, var(--success, #73c991) 42%, transparent));
+    --diff-del-part: var(--vscode-diffEditor-removedTextBackground, color-mix(in srgb, var(--error, #f14c4c) 42%, transparent));
     /* The colours of the code: the tokens of the editor itself, so the code of the
        answer looks like the code of the editor — in every theme. */
     --code-keyword: var(--vscode-editorKeyword-foreground, #569cd6);
@@ -960,6 +967,12 @@ body.agent-body input {
     contain-intrinsic-size: auto none auto 8rem;
 }
 
+/* The difference of a changed file is a document of its own: the rows of the patch. */
+.agent-log > .agent-diff {
+    content-visibility: auto;
+    contain-intrinsic-size: auto none auto 8rem;
+}
+
 .agent-log > .agent-reasoning {
     content-visibility: auto;
     /* Folded, the thinking is one line; opened, it is a document. */
@@ -1435,6 +1448,131 @@ body.agent-body input {
 .agent-change[data-op="create"] { border-color: color-mix(in srgb, var(--success, #73c991) 50%, var(--border)); }
 .agent-change[data-op="delete"] { border-color: color-mix(in srgb, var(--error, #f14c4c) 50%, var(--border)); }
 .agent-change[data-op="edit"] { border-color: color-mix(in srgb, var(--warning, #cca700) 50%, var(--border)); }
+
+/* --- the difference of a changed file --------------------------------------- */
+
+/*
+ * What the agent wrote.
+ *
+ * The card of a tool says only that a file was written. The difference says **what** was
+ * written: the lines that were added are green, the lines that were removed are red, and
+ * the words of a line that changed are a stronger shade of the same colour. The short view
+ * is shown at once, and the button of the head opens the whole patch.
+ *
+ * The colours come from the theme: the scheme `native` takes the colours of the diff
+ * editor of the workbench itself, and the other schemes mix their own green and red.
+ */
+.agent-diff {
+    align-self: stretch;
+    border: 1px solid var(--border);
+    border-radius: 0.4rem;
+    overflow: hidden;
+    font-family: "Fira Code", "Consolas", monospace;
+    font-size: 0.92em;
+}
+
+.agent-diff-head {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.3rem 0.55rem;
+    background: var(--highlight);
+    border-block-end: 1px solid var(--border);
+}
+
+.agent-diff-path {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+    font-weight: 600;
+}
+
+.agent-diff-stat {
+    flex: 0 0 auto;
+    font-weight: 600;
+}
+
+.agent-diff-stat[data-kind="add"] { color: var(--success, #73c991); }
+.agent-diff-stat[data-kind="del"] { color: var(--error, #f14c4c); }
+
+.agent-diff-toggle {
+    margin-inline-start: auto;
+    flex: 0 0 auto;
+    /* The buttons of the panel are squares by default; this one is a word. */
+    inline-size: auto;
+    block-size: auto;
+    aspect-ratio: auto;
+    border: 1px solid var(--border);
+    border-radius: 0.3rem;
+    background: var(--button-bg);
+    color: var(--foreground);
+    font: inherit;
+    font-size: 0.9em;
+    padding: 0.1rem 0.45rem;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.agent-diff-toggle:hover { background: var(--button-hover); }
+
+.agent-diff-body {
+    max-block-size: 22rem;
+    overflow: auto;
+    line-height: 1.45;
+}
+
+.agent-diff-row {
+    display: grid;
+    grid-template-columns: 2.4rem 2.4rem 1rem minmax(0, 1fr);
+    column-gap: 0.3rem;
+    padding-inline: 0.35rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.agent-diff-no {
+    opacity: 0.45;
+    text-align: end;
+    user-select: none;
+}
+
+.agent-diff-mark {
+    opacity: 0.85;
+    text-align: center;
+    user-select: none;
+}
+
+.agent-diff-row[data-kind="add"] {
+    background: var(--diff-add-bg, color-mix(in srgb, var(--success, #73c991) 16%, transparent));
+}
+
+.agent-diff-row[data-kind="del"] {
+    background: var(--diff-del-bg, color-mix(in srgb, var(--error, #f14c4c) 16%, transparent));
+}
+
+.agent-diff-row[data-kind="add"] .agent-diff-mark { color: var(--success, #73c991); }
+.agent-diff-row[data-kind="del"] .agent-diff-mark { color: var(--error, #f14c4c); }
+
+.agent-diff-row[data-kind="gap"] {
+    opacity: 0.6;
+    font-style: italic;
+}
+
+.agent-diff-part[data-kind="add"] {
+    background: var(--diff-add-part, color-mix(in srgb, var(--success, #73c991) 42%, transparent));
+    border-radius: 0.15rem;
+}
+
+.agent-diff-part[data-kind="del"] {
+    background: var(--diff-del-part, color-mix(in srgb, var(--error, #f14c4c) 42%, transparent));
+    border-radius: 0.15rem;
+}
+
+.agent-diff-note {
+    padding: 0.25rem 0.55rem;
+    opacity: 0.65;
+    font-size: 0.9em;
+    border-block-start: 1px solid var(--border);
+}
 
 /* --- the question of the agent --------------------------------------------- */
 

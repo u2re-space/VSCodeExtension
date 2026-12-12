@@ -94,6 +94,54 @@ const MARKDOWN = [
     { type: 'textDone', text: '' },
 ];
 
+/** The difference of a change of a file, as the host sends it: the short view. */
+const DIFF = {
+    type: 'diff',
+    id: 'diff-1',
+    path: 'src/agent/protocol.mjs',
+    op: 'edit',
+    added: 2,
+    removed: 2,
+    more: 0,
+    rows: [
+        {
+            kind: 'del',
+            oldNo: 118,
+            newNo: null,
+            text: "export const PROTOCOL_VERSION = '0.3';",
+            parts: [
+                { kind: 'same', text: "export const PROTOCOL_VERSION = '" },
+                { kind: 'del', text: '0.3' },
+                { kind: 'same', text: "';" },
+            ],
+        },
+        {
+            kind: 'add',
+            oldNo: null,
+            newNo: 118,
+            text: "export const PROTOCOL_VERSION = '0.4';",
+            parts: [
+                { kind: 'same', text: "export const PROTOCOL_VERSION = '" },
+                { kind: 'add', text: '0.4' },
+                { kind: 'same', text: "';" },
+            ],
+        },
+        { kind: 'del', oldNo: 247, newNo: null, text: '    return null;' },
+        { kind: 'add', oldNo: null, newNo: 248, text: "    return { type: 'tool.call.done' };" },
+    ],
+};
+
+/** The whole patch of the difference: the panel asks for it when the button is pressed. */
+const DIFF_FULL = [
+    { kind: 'ctx', oldNo: 116, newNo: 116, text: '/** The version of the protocol. */' },
+    { kind: 'ctx', oldNo: 117, newNo: 117, text: '' },
+    ...DIFF.rows.slice(0, 2),
+    { kind: 'gap', count: 126 },
+    { kind: 'ctx', oldNo: 246, newNo: 247, text: '    if (!event) {' },
+    ...DIFF.rows.slice(2),
+    { kind: 'ctx', oldNo: 248, newNo: 249, text: '}' },
+];
+
 /** The run that the preview shows. */
 const RUN = [
     { type: 'status', state: 'ready', detail: 'ws://127.0.0.1:8765' },
@@ -117,6 +165,8 @@ const RUN = [
     { type: 'tool', phase: 'start', callId: 'c3', name: 'write_file', kind: 'write', label: 'запись файла' },
     { type: 'tool', phase: 'args', callId: 'c3', name: 'write_file', kind: 'write', label: 'запись файла', args: 'path: src/agent/protocol.mjs\ncontent: "(247 строк)"' },
     { type: 'tool', phase: 'done', callId: 'c3', name: 'write_file', kind: 'write', label: 'запись файла', ok: true, summary: '~ src/agent/protocol.mjs', changes: [{ op: 'edit', path: 'src/agent/protocol.mjs' }] },
+    // The file was changed: the panel shows what was added and what was removed.
+    DIFF,
     { type: 'tool', phase: 'start', callId: 'c4', name: 'run_command', kind: 'exec', label: 'команда' },
     { type: 'tool', phase: 'args', callId: 'c4', name: 'run_command', kind: 'exec', label: 'команда', args: 'command: npm test\ncwd: submodules/u2ai-server' },
     {
@@ -221,6 +271,11 @@ window.__pasteUrl = async () => {
 
 const driver = `
 window.__drive = (message) => {
+    if (message.type === 'diffFull') {
+        // The panel asks for the whole patch of a difference: the preview answers as the host does.
+        window.postMessage({ type: 'diffFull', id: message.id, rows: ${JSON.stringify(DIFF_FULL)}, coarse: false, truncated: false }, '*');
+        return;
+    }
     if (message.type !== 'ready') { return; }
     // The list of the models comes first: the panel shows it before the run.
     window.postMessage(${JSON.stringify(MODELS)}, '*');

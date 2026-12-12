@@ -111,6 +111,38 @@ export function readDialog(value) {
 }
 
 /**
+ * The cleaner of a row of a difference.
+ *
+ * A row of the short view is a line of a file with the mark of the change, and the parts
+ * of the line that changed. The memory keeps the short view: the whole patch is heavy, and
+ * the state of the extension is not a warehouse.
+ *
+ * @param {unknown} value
+ * @returns {object|null}
+ */
+function readDiffRow(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return null;
+    }
+    // Only the rows the panel knows are kept: a row of an unknown kind is not a row.
+    if (value.kind !== 'add' && value.kind !== 'del' && value.kind !== 'ctx') {
+        return null;
+    }
+    const kind = value.kind;
+    const text = typeof value.text === 'string' ? value.text.slice(0, 600) : '';
+    const oldNo = Number.isSafeInteger(value.oldNo) ? value.oldNo : null;
+    const newNo = Number.isSafeInteger(value.newNo) ? value.newNo : null;
+    const parts = Array.isArray(value.parts)
+        ? value.parts
+            .filter((part) => part && typeof part.text === 'string'
+                && (part.kind === 'same' || part.kind === 'add' || part.kind === 'del'))
+            .slice(0, 200)
+            .map((part) => ({ kind: part.kind, text: part.text.slice(0, 300) }))
+        : [];
+    return parts.length ? { kind, oldNo, newNo, text, parts } : { kind, oldNo, newNo, text };
+}
+
+/**
  * The cleaner of a part of a dialog.
  *
  * @param {unknown} value
@@ -141,6 +173,27 @@ function readPart(value) {
             return null;
         }
         return { kind, name, label, summary, ok, changes };
+    }
+    if (kind === 'diff') {
+        const path = typeof value.path === 'string' ? value.path.slice(0, 400) : '';
+        const rows = Array.isArray(value.rows)
+            ? value.rows.map(readDiffRow).filter(Boolean).slice(0, 40)
+            : [];
+        if (!path || !rows.length) {
+            return null;
+        }
+        return {
+            kind,
+            id: typeof value.id === 'string' ? value.id.slice(0, 60) : '',
+            path,
+            op: typeof value.op === 'string' ? value.op.slice(0, 20) : 'edit',
+            added: Number.isSafeInteger(value.added) ? value.added : 0,
+            removed: Number.isSafeInteger(value.removed) ? value.removed : 0,
+            rows,
+            more: Number.isSafeInteger(value.more) ? value.more : 0,
+            coarse: value.coarse === true,
+            truncated: value.truncated === true,
+        };
     }
     return null;
 }

@@ -35,6 +35,8 @@ const state = {
     running: false,
     /** The cards of the tools, by the id of the call. */
     tools: new Map(),
+    /** The blocks of the differences, by the id of the patch. */
+    diffs: new Map(),
     /** The text of the answer of the agent, that is still coming. */
     answer: null,
     /** The thinking of the model of the turn: the block, its body and the raw text. */
@@ -341,6 +343,179 @@ const toolDone = (payload) => {
     }
     scrollDown();
 };
+
+/**
+ * One row of a difference: the numbers of the line, the mark of the change and the text.
+ *
+ * The text of a changed line is built from the **parts** of it: the words that stayed,
+ * the words that were added, the words that were removed. Everything goes in as text —
+ * the lines are the lines of the files of the user, and they are never taken for markup.
+ */
+const diffRow = (row) => {
+    const line = document.createElement('div');
+    line.className = 'agent-diff-row';
+    line.dataset.kind = String(row?.kind || 'ctx');
+
+    const oldNo = document.createElement('span');
+    oldNo.className = 'agent-diff-no';
+    oldNo.textContent = Number.isSafeInteger(row?.oldNo) ? String(row.oldNo) : '';
+
+    const newNo = document.createElement('span');
+    newNo.className = 'agent-diff-no';
+    newNo.textContent = Number.isSafeInteger(row?.newNo) ? String(row.newNo) : '';
+
+    const mark = document.createElement('span');
+    mark.className = 'agent-diff-mark';
+    mark.textContent = row?.kind === 'add' ? '+' : row?.kind === 'del' ? '−' : row?.kind === 'gap' ? '⋯' : '';
+
+    const text = document.createElement('span');
+    text.className = 'agent-diff-text';
+    const parts = Array.isArray(row?.parts) ? row.parts : [];
+    if (parts.length) {
+        for (const part of parts) {
+            const piece = document.createElement('span');
+            piece.className = 'agent-diff-part';
+            piece.dataset.kind = String(part?.kind || 'same');
+            piece.textContent = String(part?.text ?? '');
+            text.appendChild(piece);
+        }
+    } else if (row?.kind === 'gap') {
+        text.textContent = `строк без изменений: ${Number(row?.count) || 0}`;
+    } else {
+        text.textContent = String(row?.text ?? '');
+    }
+
+    line.append(oldNo, newNo, mark, text);
+    return line;
+};
+
+/**
+ * The block of a difference: what changed in a file.
+ *
+ * The short view shows the changed lines at once — green for what was added, red for what
+ * was removed — and the button opens the whole patch. The whole patch is **asked from the
+ * host**: it may be large, and it travels to the page only when the user wants to read it.
+ */
+const diffBlock = (payload) => {
+    clearEmpty();
+    const id = String(payload?.id ?? '');
+    const brief = Array.isArray(payload?.rows) ? payload.rows : [];
+
+    const box = document.createElement('div');
+    box.className = 'agent-diff';
+    box.dataset.op = String(payload?.op || 'edit');
+    box.dataset.state = 'brief';
+
+    const head = document.createElement('div');
+    head.className = 'agent-diff-head';
+
+    const path = document.createElement('span');
+    path.className = 'agent-diff-path';
+    path.textContent = String(payload?.path || '');
+    path.title = String(payload?.path || '');
+
+    const added = document.createElement('span');
+    added.className = 'agent-diff-stat';
+    added.dataset.kind = 'add';
+    added.textContent = `+${Number(payload?.added) || 0}`;
+
+    const removed = document.createElement('span');
+    removed.className = 'agent-diff-stat';
+    removed.dataset.kind = 'del';
+    removed.textContent = `−${Number(payload?.removed) || 0}`;
+
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'agent-diff-toggle';
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.textContent = 'Полный diff';
+
+    head.append(path, added, removed, toggle);
+
+    const body = document.createElement('div');
+    body.className = 'agent-diff-body';
+
+    const note = document.createElement('div');
+    note.className = 'agent-diff-note';
+
+    box.append(head, body, note);
+    dom.log.appendChild(box);
+
+    const entry = { box, body, note, toggle, brief, full: null, more: Number(payload?.more) || 0 };
+    if (id) {
+        state.diffs.set(id, entry);
+    }
+    showDiff(entry, false);
+
+    toggle.addEventListener('click', () => {
+        if (entry.box.dataset.state === 'full') {
+            showDiff(entry, false);
+            return;
+        }
+        if (entry.full) {
+            showDiff(entry, true);
+            return;
+        }
+        if (!id) {
+            // A difference without an id cannot be asked for: it is all there is.
+            entry.full = { rows: entry.brief, note: '' };
+            showDiff(entry, true);
+            return;
+        }
+        entry.box.dataset.state = 'loading';
+        entry.toggle.textContent = 'Загрузка…';
+        vscode.postMessage({ type: 'diffFull', id });
+    });
+
+    return entry;
+};
+
+/** The whole patch came from the host: the block opens it. */
+const fillDiff = (payload) => {
+    const id = String(payload?.id ?? '');
+    const entry = id ? state.diffs.get(id) : null;
+    if (!entry) {
+        return;
+    }
+    const rows = Array.isArray(payload?.rows) ? payload.rows : null;
+    if (!rows) {
+        // The patch is gone from the memory of the host: the dialog is old, and the store
+        // of the patches is bounded. The panel says so instead of pretending.
+        entry.full = { rows: entry.brief, note: 'Полный diff этой правки уже не хранится — показано то, что осталось.' };
+        showDiff(entry, true);
+        return;
+    }
+    const notes = [];
+    if (payload?.coarse) {
+        notes.push('Файл слишком большой: разница посчитана целыми блоками.');
+    }
+    if (payload?.truncated) {
+        notes.push('Показано начало патча.');
+    }
+    entry.full = { rows, note: notes.join(' ') };
+    showDiff(entry, true);
+};
+
+/**
+ * Show the rows of a block: the short view, or the whole patch.
+ * @param {object} entry the block
+ * @param {boolean} full show the whole patch instead of the short view
+ * @returns {void}
+ */
+function showDiff(entry, full) {
+    const rows = full && entry.full ? entry.full.rows : entry.brief;
+    entry.body.textContent = '';
+    for (const row of rows) {
+        entry.body.appendChild(diffRow(row));
+    }
+    const text = full && entry.full ? entry.full.note : (entry.more ? `ещё строк: ${entry.more}` : '');
+    entry.note.textContent = text;
+    entry.note.hidden = !text;
+    entry.box.dataset.state = full ? 'full' : 'brief';
+    entry.toggle.setAttribute('aria-expanded', full ? 'true' : 'false');
+    entry.toggle.textContent = full ? 'Свернуть' : 'Полный diff';
+    scrollDown();
+}
 
 /**
  * The question of the agent: the rights of a tool or a question of the model.
@@ -811,6 +986,16 @@ window.addEventListener('message', (event) => {
         }
         return;
     }
+    if (message_.type === 'diff') {
+        // A file was changed: the short view of the difference is shown at once.
+        diffBlock(message_);
+        return;
+    }
+    if (message_.type === 'diffFull') {
+        // The whole patch of a change, asked for by the button of the block.
+        fillDiff(message_);
+        return;
+    }
     if (message_.type === 'log') {
         if (message_.level === 'fail') {
             alert(message_.text);
@@ -926,6 +1111,7 @@ const showDialog = (dialog) => {
     }
     dom.log.textContent = '';
     state.tools.clear();
+    state.diffs.clear();
     state.answer = null;
     for (const part of dialog.parts ?? []) {
         if (part.kind === 'user') {
@@ -935,6 +1121,12 @@ const showDialog = (dialog) => {
         if (part.kind === 'agent') {
             const row = message('agent', '');
             row.innerHTML = renderMarkdown(part.text);
+            continue;
+        }
+        if (part.kind === 'diff') {
+            // The difference of a change of the past: the short view is kept in the
+            // memory of the dialog, and the whole patch is asked for as it is asked now.
+            diffBlock(part);
             continue;
         }
         if (part.kind === 'line') {
