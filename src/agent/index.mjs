@@ -11,7 +11,7 @@ import { readModelCatalog } from './models.mjs';
 import { createWorkspaceIo, defaultShell, executeProcessing } from './processing.mjs';
 import { briefRows } from './diff.mjs';
 import { createStore } from './store.mjs';
-import { agentHome, homeDirectories, loadFirstServeRecord, pidAlive, resolveEndpoint } from './endpoint.mjs';
+import { agentHome, homeDirectories, loadFirstServeRecord, pidAlive, resolveEndpoint, resolveRemoteEndpoint } from './endpoint.mjs';
 import { killTree, killTreeByPid } from '../fs/killtree.ts';
 import { AgentViewProvider } from './panel.mjs';
 import { budgetOfTurns, launchOutcome, readAgentSettings, serverCommands, shouldKillSpawnedPid, shouldReconnectAgent, spawnArgs, spawnEnv } from './settings.mjs';
@@ -712,8 +712,19 @@ export async function agent(context) {
         },
     });
 
+    /** The sentence about a server on another machine that is not configured well. */
+    let remoteProblem = null;
+
     const currentEndpoint = async () => {
         const settings = settingsOf();
+        // A machine named by the user is not this one: its address and its token come from
+        // the settings, and `serve.json` of this machine says nothing about it.
+        if (settings.host) {
+            const remote = resolveRemoteEndpoint(settings);
+            remoteProblem = remote.error ?? null;
+            return remote.error ? null : remote;
+        }
+        remoteProblem = null;
         const record = await loadFirstServeRecord(vscode, homeDirectories());
         const alive = record ? pidAlive(record.pid) : false;
         return resolveEndpoint({
@@ -1145,6 +1156,12 @@ export async function agent(context) {
             }
             return endpoint;
         }
+        // The server lives on another machine: this one must not start a server of its
+        // own — it would answer with a token the user never named.
+        if (settingsOf().host) {
+            post({ type: 'status', state: 'error', detail: remoteProblem ?? 'сервер на другой машине не настроен' });
+            return null;
+        }
         if (tokenMoved() && !launchTask) {
             return null;
         }
@@ -1194,12 +1211,15 @@ export async function agent(context) {
      * @returns {Promise<void>}
      */
     const ensureTransport = async () => {
-        if (settingsOf().transport === 'acp') {
+        const settings = settingsOf();
+        // The ACP starts the agent on **this** machine; a server named by the host of the
+        // settings lives on another one, and the bus is the way to it.
+        if (settings.transport === 'acp' && !settings.host) {
             post({ type: 'status', state: 'connecting', detail: 'запуск агента…' });
             await acp.connect();
             return;
         }
-        await ensureBus(settingsOf().launch);
+        await ensureBus(settings.launch);
     };
 
     const reportSubmit = (result) => {
@@ -1224,7 +1244,7 @@ export async function agent(context) {
         if (!next) {
             if (settingsOf().completionEnabled && !completionOffline) {
                 completionOffline = true;
-                flash('агент не запущен');
+                flash(remoteProblem ?? 'агент не запущен');
             }
             return;
         }

@@ -22,7 +22,7 @@ import { budgetOfTurns, launchOutcome, readAgentSettings, serverCommands, should
 
 const {
     agentHome, serveHome, homeDirectories, parseServeRecord, pidAlive, loadServeRecord,
-    loadFirstServeRecord, resolveEndpoint, httpOf,
+    loadFirstServeRecord, resolveEndpoint, resolveRemoteEndpoint, parseHostSetting, httpOf,
 } = __agentTest;
 
 const {
@@ -260,6 +260,46 @@ suite('agent endpoint', () => {
         fs.writeFileSync(path.join(pkg, 'serve.json'), JSON.stringify({ pid: 2, url: 'ws://127.0.0.1:2', token: 'p' }));
         assert.strictEqual((await loadFirstServeRecord(vscode, [pkg, old])).token, 'p');
         fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    test('takes the record of a server that listens on another interface', () => {
+        // The server of this machine may listen on the network (`--host 0.0.0.0`): its
+        // record names the address it answers on, and the editor reads it.
+        const wide = parseServeRecord(JSON.stringify({ pid: 42, url: 'ws://192.168.0.110:8765', token: 'tok' }));
+        assert.deepStrictEqual(wide, { pid: 42, url: 'ws://192.168.0.110:8765', token: 'tok' });
+        assert.strictEqual(parseServeRecord(JSON.stringify({ pid: 42, url: 'ws://127.0.0.1', token: 't' })), null);
+        assert.strictEqual(parseServeRecord(JSON.stringify({ pid: 42, url: 'http://127.0.0.1:1', token: 't' })), null);
+    });
+
+    test('reads the host of the setting the way a user writes it', () => {
+        assert.deepStrictEqual(parseHostSetting('192.168.0.110'), { host: '192.168.0.110', port: 0, secure: false });
+        assert.deepStrictEqual(parseHostSetting('192.168.0.110:8765'), { host: '192.168.0.110', port: 8765, secure: false });
+        // The user of the machine is not a part of the address of the bus.
+        assert.deepStrictEqual(parseHostSetting('U2RE@192.168.0.110'), { host: '192.168.0.110', port: 0, secure: false });
+        assert.deepStrictEqual(parseHostSetting('[::1]:8765'), { host: '::1', port: 8765, secure: false });
+        assert.deepStrictEqual(parseHostSetting('wss://example.org'), { host: 'example.org', port: 443, secure: true });
+        assert.strictEqual(parseHostSetting(''), null);
+        assert.strictEqual(parseHostSetting('two words'), null);
+    });
+
+    test('the server of another machine comes from the settings, not from the record', () => {
+        const remote = resolveRemoteEndpoint({ host: 'U2RE@192.168.0.110', port: 8765, token: 'remote-token' });
+        assert.strictEqual(remote.url, 'ws://192.168.0.110:8765');
+        assert.strictEqual(remote.token, 'remote-token');
+        assert.strictEqual(remote.httpURL, 'http://192.168.0.110:8765');
+        assert.strictEqual(remote.mcp, 'http://192.168.0.110:8765/mcp');
+        assert.strictEqual(remote.completeWs, 'ws://192.168.0.110:8765/v1/complete?token=remote-token');
+        // The port of the host itself is used when the setting has none.
+        assert.strictEqual(resolveRemoteEndpoint({ host: '192.168.0.110:9000', port: 0, token: 't' }).url, 'ws://192.168.0.110:9000');
+        // A missing part is a sentence for the panel, never a server started here.
+        assert.match(resolveRemoteEndpoint({ host: '192.168.0.110', port: 0, token: 't' }).error, /порт/);
+        assert.match(resolveRemoteEndpoint({ host: '192.168.0.110', port: 8765, token: '' }).error, /токен/);
+        assert.match(resolveRemoteEndpoint({ host: 'not a host', port: 8765, token: 't' }).error, /адрес/);
+        // The record of this machine is not read when a host is named.
+        const got = resolveEndpoint({ record: live, settings: { port: 8765, token: 'remote', host: '192.168.0.110' }, ownPid: null, alive: true });
+        assert.strictEqual(got.url, 'ws://192.168.0.110:8765');
+        assert.strictEqual(got.token, 'remote');
+        assert.strictEqual(resolveEndpoint({ record: live, settings: { port: 0, token: '', host: '192.168.0.110' }, ownPid: null, alive: true }), null);
     });
 });
 

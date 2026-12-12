@@ -539,6 +539,11 @@
                     "default": "",
                     "description": "Token for an already running ai serve. Empty uses serve.json. Ignored for a process this extension started."
                 },
+                "vext.agent.host": {
+                    "type": "string",
+                    "default": "",
+                    "markdownDescription": "The machine of the agent server, when it is not this one: an address (`192.168.0.110`), `host:port`, `user@host` or a whole `ws://…`. Empty means the server of **this** machine — the one of `serve.json`, or the one this extension starts. A server on another machine needs `vext.agent.token` as well: `ai-serve status` prints the address and the token on the machine of the server, and the server must listen on an interface that is reachable (`ai-serve serve --host 0.0.0.0`, or `ai-serve pm2 start --host 0.0.0.0`). The tools the editor holds still run in this window — the agent is what lives on the other machine."
+                },
                 "vext.agent.openaiBaseUrl": {
                     "type": "string",
                     "scope": "machine",

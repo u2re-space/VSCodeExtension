@@ -6,6 +6,7 @@ const APPROVE = new Set(['ask', 'read', 'write', 'all']);
 const RECONNECT_SECTIONS = [
     'vext.agent.port',
     'vext.agent.token',
+    'vext.agent.host',
     'vext.agent.openaiBaseUrl',
     'vext.agent.openaiApiKey',
     'vext.agent.launch',
@@ -101,6 +102,10 @@ export function readAgentSettings(get) {
     return {
         port,
         token: typeof get('vext.agent.token') === 'string' ? get('vext.agent.token') : '',
+        // The machine of the server, when it is not this one: a Linux window over SSH
+        // reaches the server of the Windows machine by its address. Empty means the
+        // loopback — the server of this machine, started here or found in serve.json.
+        host: typeof get('vext.agent.host') === 'string' ? get('vext.agent.host').trim() : '',
         openaiBaseUrl: typeof get('vext.agent.openaiBaseUrl') === 'string' ? get('vext.agent.openaiBaseUrl') : '',
         openaiApiKey: typeof get('vext.agent.openaiApiKey') === 'string' ? get('vext.agent.openaiApiKey') : '',
         launch: get('vext.agent.launch') === true,

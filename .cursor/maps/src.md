@@ -23,3 +23,5 @@ Commands (registrar must match `package.json`):
 `vext.symlink{,.pickSources,.abs2rel,.renameRelink}` · `vext.{htd,dth,ltm,mtl}.{paste,convert,copy}` · `vext.explorer.customAction{1,2,3}` · `vext.openManagerPanel` · `vext.proxyUndo` · `vext.proxyRedo` · `vext.agent.{start,stop,reconnect,tools,mcp,sessions,theme}` · `vext.openWebview` (gpt, not in `contributes`).
 
 Do not invent command IDs without updating `contributes`.
+
+Settings of the agent: `vext.agent.{port,token,host,launch,server,command,approve,transport,model,maxTurns}` · `vext.agent.terminal.{history,visibility}` · `vext.agent.panel.{theme,approval}` · `vext.agent.completion.{enabled,debounceMs,model}` · `vext.tempDir`. `vext.agent.host` names the machine of the server when it is not this one: the address and the token then come from the settings (`resolveRemoteEndpoint` of `src/agent/endpoint.mjs`), the record of this machine is not read, and no server is started here.

@@ -68,6 +68,21 @@ export function homeDirectories(env = process.env, homedir = homeDirectory(env))
 /** The fields of the record that the extension reads besides the address. */
 const RECORD_FIELDS = Object.freeze(['httpURL', 'complete', 'structure', 'completeWs', 'mcp', 'protocol']);
 
+/**
+ * Whether a text is the address of a bus: `ws://host:port` or `wss://host:port`.
+ * @param {string} url
+ * @returns {boolean}
+ */
+function isBusUrl(url) {
+    let parsed;
+    try {
+        parsed = new URL(url);
+    } catch {
+        return false;
+    }
+    return (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') && Boolean(parsed.hostname) && Boolean(parsed.port);
+}
+
 export function parseServeRecord(text) {
     let value;
     try {
@@ -84,7 +99,9 @@ export function parseServeRecord(text) {
     if (!Number.isInteger(pid) || pid <= 0) {
         return null;
     }
-    if (typeof url !== 'string' || !url.startsWith('ws://127.0.0.1:')) {
+    // The record of the server names the address it listens on: the loopback, or another
+    // interface when the server was started for the network (`server.host`).
+    if (typeof url !== 'string' || !isBusUrl(url)) {
         return null;
     }
     if (typeof token !== 'string' || token.length === 0) {
@@ -160,13 +177,103 @@ function withPort(url, port) {
 }
 
 /**
- * The HTTP address of a WebSocket address of the loopback.
+ * The HTTP address of a WebSocket address of the bus.
  * @param {string} url
  * @returns {string}
  */
 export function httpOf(url) {
     const text = String(url ?? '');
-    return text.startsWith('ws://') ? `http://${text.slice('ws://'.length)}` : text;
+    if (text.startsWith('ws://')) {
+        return `http://${text.slice('ws://'.length)}`;
+    }
+    if (text.startsWith('wss://')) {
+        return `https://${text.slice('wss://'.length)}`;
+    }
+    return text;
+}
+
+/**
+ * The host of the setting `vext.agent.host`, as the parts of an address.
+ *
+ * The setting takes what a user writes when he thinks of a machine: `192.168.0.110`,
+ * `192.168.0.110:8765`, `U2RE@192.168.0.110` (the user of the machine is not a part of the
+ * address of the bus, so it is dropped), `[::1]:8765`, or a whole `ws://…` / `http://…`.
+ *
+ * @param {string} text
+ * @returns {{ host: string, port: number, secure: boolean }|null}
+ */
+export function parseHostSetting(text) {
+    let value = String(text ?? '').trim();
+    if (!value) {
+        return null;
+    }
+    if (/^(wss?|https?):\/\//i.test(value)) {
+        let parsed;
+        try {
+            parsed = new URL(value);
+        } catch {
+            return null;
+        }
+        const secure = parsed.protocol === 'wss:' || parsed.protocol === 'https:';
+        return {
+            host: parsed.hostname.replace(/^\[|\]$/g, ''),
+            port: Number(parsed.port) || (secure ? 443 : 80),
+            secure,
+        };
+    }
+    const at = value.lastIndexOf('@');
+    if (at >= 0) {
+        value = value.slice(at + 1);
+    }
+    let host = value;
+    let port = 0;
+    const bracketed = /^\[([^\]]+)\](?::(\d+))?$/.exec(value);
+    if (bracketed) {
+        host = bracketed[1];
+        port = Number(bracketed[2]) || 0;
+    } else {
+        const colon = value.lastIndexOf(':');
+        if (colon > 0 && /^\d+$/.test(value.slice(colon + 1))) {
+            host = value.slice(0, colon);
+            port = Number(value.slice(colon + 1));
+        }
+    }
+    if (!host || /\s/.test(host)) {
+        return null;
+    }
+    return { host, port, secure: false };
+}
+
+/**
+ * The address of a server on another machine, from the settings.
+ *
+ * A server on another machine is not in `serve.json` of this one, so the address and the
+ * token come from the settings: `vext.agent.host` names the machine, `vext.agent.port` the
+ * port (or the port of the host itself), `vext.agent.token` the key. A missing part is an
+ * answer with the sentence the panel shows — the extension must not start a server of its
+ * own when the user named another machine.
+ *
+ * @param {{ host?: string, port?: number, token?: string }} settings
+ * @returns {object|{ error: string }}
+ */
+export function resolveRemoteEndpoint(settings) {
+    const target = parseHostSetting(settings?.host);
+    if (!target) {
+        return { error: `vext.agent.host — это не адрес: ${settings?.host ?? ''}` };
+    }
+    const port = Number.isInteger(settings?.port) && settings.port > 0 && settings.port <= 65535
+        ? settings.port
+        : target.port;
+    if (!port) {
+        return { error: 'Для сервера на другой машине нужен порт: vext.agent.port (или host:port).' };
+    }
+    const token = typeof settings?.token === 'string' ? settings.token.trim() : '';
+    if (!token) {
+        return { error: 'Для сервера на другой машине нужен токен: vext.agent.token (его печатает `ai-serve status` на машине сервера).' };
+    }
+    const name = target.host.includes(':') ? `[${target.host}]` : target.host;
+    const url = `${target.secure ? 'wss' : 'ws'}://${name}:${port}`;
+    return withParts({ url, token, record: null, port: 0 });
 }
 
 /**
@@ -184,6 +291,12 @@ export function httpOf(url) {
 export function resolveEndpoint({ record, settings, ownPid = null, alive = false }) {
     const port = Number.isInteger(settings?.port) && settings.port > 0 && settings.port <= 65535 ? settings.port : 0;
     const tokenSetting = typeof settings?.token === 'string' ? settings.token : '';
+    // A machine named by the user is not this one: the record of this machine has nothing
+    // to say about it, and the address and the token come from the settings.
+    if (typeof settings?.host === 'string' && settings.host.trim()) {
+        const remote = resolveRemoteEndpoint(settings);
+        return remote.error ? null : remote;
+    }
     const recordOk = Boolean(alive && record && typeof record.url === 'string' && typeof record.token === 'string');
     if (recordOk) {
         const owned = ownPid !== null && ownPid !== undefined && ownPid === record.pid;
@@ -244,5 +357,7 @@ export const __agentTest = {
     loadServeRecord,
     loadFirstServeRecord,
     resolveEndpoint,
+    resolveRemoteEndpoint,
+    parseHostSetting,
     httpOf,
 };

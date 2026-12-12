@@ -28,6 +28,7 @@ Do not start with repo-wide Grep. Open one row, then search inside that file.
 | The real name of a path (RAM disk, share) | `src/fs/realpath.ts` |
 | The temp of the house (the RAM disk) | `src/fs/ramdisk.ts` |
 | WordPress of the house | `src/views/wordpress.ts` (the extension), `submodules/u2ai-webdev/src/generate/wordpress.js` (the kinds) |
+| A server on another machine / SSH hosts | `src/agent/endpoint.mjs` (`vext.agent.host`, `resolveRemoteEndpoint`), `submodules/u2ai-server/src/agent/remote.js` (hosts, tunnels, mounts), `submodules/u2ai-shared/src/remote/index.js` (the SSH layer) |
 | Custom explorer actions | `src/explorer/customActions.ts` |
 | HTML ↔ Markdown | `src/editor/markdown.ts` |
 | MathML ↔ LaTeX | `src/editor/mathcopy.ts` |
@@ -40,6 +41,6 @@ Do not start with repo-wide Grep. Open one row, then search inside that file.
 | Tests | `test/extension.test.js`, `test/symlink.test.js` |
 | Host extension cache | `scripts/clean-extension-cache.mjs` |
 
-Aliases: scan/modules → `manager.ts`; GPT → `src/web/webview.mjs`; junction → `symlink.ts`; katex → `mathcopy.ts`; turndown → `markdown.ts`; undo → `states.ts`; bus → `agent/protocol.mjs`; completion → `agent/complete.mjs`; realpath → `src/fs/realpath.ts`; ramdisk/temp → `src/fs/ramdisk.ts`.
+Aliases: scan/modules → `manager.ts`; GPT → `src/web/webview.mjs`; junction → `symlink.ts`; katex → `mathcopy.ts`; turndown → `markdown.ts`; undo → `states.ts`; bus → `agent/protocol.mjs`; completion → `agent/complete.mjs`; realpath → `src/fs/realpath.ts`; ramdisk/temp → `src/fs/ramdisk.ts`; remote/ssh → `submodules/u2ai-shared/src/remote/index.js`; pm2 → `submodules/u2ai-server/src/cli/pm2.js`.
 
 Exports, commands, persist keys: `.cursor/maps/src.md`.
