@@ -573,6 +573,9 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
                 // The budget of the turns of the run: the work of the project needs
                 // many of them, and the server has one budget for every run.
                 maxTurns: input.maxTurns,
+                // The thinking of the run: the effort the user chose in the panel.
+                effort: input.effort,
+                summary: input.summary,
                 // The run that this one continues: the server keeps its conversation, so
                 // the work continues from the point where it stopped.
                 continue: input.continue ?? '',

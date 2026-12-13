@@ -72,6 +72,23 @@ const MODES = [
     { id: 'chat', title: 'Болтовня', glyph: 'dots-three', command: 'chat', maxTurns: 4 },
 ];
 
+/**
+ * The efforts of the thinking of the run (`reasoningEfforts` of the server).
+ *
+ * The empty one is the setting of the house: the server keeps its own effort, and the
+ * model card of the house clamps what it does not know.
+ */
+const EFFORTS = [
+    { id: '', title: 'как в доме' },
+    { id: 'none', title: 'нет' },
+    { id: 'minimal', title: 'минимальное' },
+    { id: 'low', title: 'низкое' },
+    { id: 'medium', title: 'среднее' },
+    { id: 'high', title: 'высокое' },
+    { id: 'xhigh', title: 'очень высокое' },
+    { id: 'max', title: 'максимум' },
+];
+
 export function agentHtml({ cssHref, scriptHref, nonce, cspSource, theme = 'native' }) {
     const safeTheme = theme === 'light' || theme === 'dark' || theme === 'oled' || theme === 'native' ? theme : 'native';
     const csp = [
@@ -86,6 +103,9 @@ export function agentHtml({ cssHref, scriptHref, nonce, cspSource, theme = 'nati
         + ` data-max-turns="${mode.maxTurns}"`
         + ` aria-pressed="${index === 3 ? 'true' : 'false'}" title="${mode.title}">`
         + `${icon(mode.glyph, mode.title)}<span>${mode.title}</span></button>`
+    )).join('');
+    const efforts = EFFORTS.map((effort) => (
+        `<option value="${effort.id}"${effort.id === '' ? ' selected' : ''}>${effort.title}</option>`
     )).join('');
     return `<!doctype html>
 <html data-theme="${safeTheme}" lang="ru">
@@ -142,6 +162,10 @@ export function agentHtml({ cssHref, scriptHref, nonce, cspSource, theme = 'nati
           <span class="agent-model-label">Tab</span>
           <select id="modelCompletion" class="agent-select" aria-label="Модель tab-автодополнения"></select>
         </label>
+        <label class="agent-model" for="effort">
+          <span class="agent-model-label">Усилие</span>
+          <select id="effort" class="agent-select" aria-label="Усилие рассуждения модели">${efforts}</select>
+        </label>
       </div>
     </form>
   </div>
@@ -150,4 +174,4 @@ export function agentHtml({ cssHref, scriptHref, nonce, cspSource, theme = 'nati
 </html>`;
 }
 
-export const __agentHtmlTest = { MODES, TOOL_GLYPH, toolGlyph };
+export const __agentHtmlTest = { MODES, EFFORTS, TOOL_GLYPH, toolGlyph };

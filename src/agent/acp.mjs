@@ -277,10 +277,27 @@ export function createAcpClient({
         }
     };
 
+    /** The thinking of the turn: it comes in pieces, and it ends when the answer begins. */
+    let thought = '';
+    let thoughtOpen = false;
+    /**
+     * The thinking of the turn is over: the panel renders the whole of it as markdown.
+     * @returns {void}
+     */
+    const flushThought = () => {
+        if (!thoughtOpen) {
+            return;
+        }
+        onMessage?.({ type: 'reasoningDone', text: thought });
+        thought = '';
+        thoughtOpen = false;
+    };
+
     /** The updates of the session become the messages of the panel. */
     const onUpdate = (update) => {
         const kind = String(update?.sessionUpdate ?? '');
         if (kind === 'agent_message_chunk') {
+            flushThought();
             const text = textOf(update.content);
             if (text) {
                 onMessage?.({ type: 'text', text });
@@ -290,11 +307,16 @@ export function createAcpClient({
         if (kind === 'agent_thought_chunk') {
             const text = textOf(update.content);
             if (text) {
-                onMessage?.({ type: 'log', level: 'info', text: `размышление: ${text.slice(0, 200)}` });
+                // The thinking goes to the panel as the thinking of the bus goes: its own
+                // block, open while it comes.
+                thought += text;
+                onMessage?.({ type: 'reasoning', phase: thoughtOpen ? 'delta' : 'start', text });
+                thoughtOpen = true;
             }
             return;
         }
         if (kind === 'tool_call') {
+            flushThought();
             const name = String(update.name ?? 'tool');
             const id = String(update.toolCallId ?? '');
             calls.set(id, name);
@@ -642,6 +664,8 @@ export function createAcpClient({
             } catch (error) {
                 onMessage?.({ type: 'log', level: 'fail', text: error?.message ?? String(error) });
             }
+            // The turn is over: the thinking that was still open is closed.
+            flushThought();
         },
 
         /**

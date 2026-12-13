@@ -54,9 +54,15 @@ suite('The real name of a path', () => {
             nativeFailed = true;
         }
         const resolved = resolveRealPath('R:\\Temp');
-        assert.strictEqual(resolved, path.resolve('R:\\Temp'));
+        // The volume may keep the name in another case (`R:\TEMP`): on Windows it is the
+        // same path, and the helper answers with the name the volume has.
+        const wanted = path.resolve('R:\\Temp');
+        const same = process.platform === 'win32'
+            ? String(resolved ?? '').toLowerCase() === wanted.toLowerCase()
+            : resolved === wanted;
+        assert.ok(same, `the real name of R:\\Temp is ${resolved}`);
         // The native realpath of the volume may answer or not — the answer of the house
         // is the same either way.
-        assert.ok(nativeFailed || resolved === path.resolve('R:\\Temp'));
+        assert.ok(nativeFailed || same);
     });
 });

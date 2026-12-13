@@ -22,6 +22,7 @@ const dom = {
     attachments: document.getElementById('attachments'),
     modelAgent: document.getElementById('modelAgent'),
     modelCompletion: document.getElementById('modelCompletion'),
+    effort: document.getElementById('effort'),
     history: document.getElementById('history'),
     historyPanel: document.getElementById('history-panel'),
     historyList: document.getElementById('history-list'),
@@ -203,8 +204,9 @@ const answerDone = () => {
  * whole — so the pieces are shown as they come, and the whole of it is rendered as the
  * markdown of it when the turn is over.
  *
- * The block is **folded**: the thinking is long, and the user wants the answer — so the
- * thinking is one line that opens on a click.
+ * The block is **open**: the user wants to see the thinking while it comes, and a long one
+ * is folded by hand. Every turn has its own block — the thinking of the turn before must
+ * not grow into the thinking of this one.
  *
  * @param {string} text the piece of the thinking
  * @param {string} phase `start` or `delta`
@@ -212,9 +214,10 @@ const answerDone = () => {
  */
 const reasoningText = (text, phase) => {
     clearEmpty();
-    if (!state.reasoning) {
+    if (phase === 'start' || !state.reasoning) {
         const box = document.createElement('details');
         box.className = 'agent-reasoning';
+        box.open = true;
         const summary = document.createElement('summary');
         summary.className = 'agent-reasoning-head';
         summary.textContent = 'Рассуждение модели';
@@ -222,10 +225,7 @@ const reasoningText = (text, phase) => {
         body.className = 'agent-reasoning-body';
         box.append(summary, body);
         dom.log.appendChild(box);
-        state.reasoning = { box, body, raw: '' };
-    }
-    if (phase === 'start') {
-        state.reasoning.raw = '';
+        state.reasoning = { box, body, raw: '', done: false };
     }
     state.reasoning.raw += String(text ?? '');
     // The pieces are the text: the markdown of a cut list is not a list.
@@ -233,12 +233,28 @@ const reasoningText = (text, phase) => {
     scrollDown();
 };
 
-/** The thinking of the turn is over: the whole of it is rendered as markdown. */
-const reasoningDone = () => {
+/**
+ * The thinking of the turn is over: the whole of it is rendered as markdown.
+ *
+ * The block stays where it is, and the next piece of thinking opens a block of its own.
+ *
+ * @param {string} [text] the whole thinking, when it came as one piece
+ * @returns {void}
+ */
+const reasoningDone = (text) => {
+    const whole = String(text ?? '');
+    if (!state.reasoning && whole) {
+        reasoningText(whole, 'start');
+    }
     if (!state.reasoning) {
         return;
     }
+    if (whole && !state.reasoning.raw) {
+        state.reasoning.raw = whole;
+    }
     state.reasoning.body.innerHTML = renderMarkdown(state.reasoning.raw);
+    state.reasoning.done = true;
+    state.reasoning = null;
     scrollDown();
 };
 
@@ -313,9 +329,32 @@ const toolDone = (payload) => {
     if (summary) {
         summary.textContent = payload.summary || (payload.ok ? 'готово' : 'ошибка');
     }
+    // The picture of a tool that looks at one: the picture itself, in a spoiler. The
+    // bytes of it are not the text the user reads.
+    const preview = payload.preview;
+    if (preview && typeof preview.data === 'string' && preview.data && typeof preview.mime === 'string') {
+        const box = document.createElement('details');
+        box.className = 'agent-tool-image';
+        const head = document.createElement('summary');
+        head.className = 'agent-tool-image-head';
+        const size = Number.isSafeInteger(preview.bytes) && preview.bytes > 0 ? ` · ${Math.max(1, Math.round(preview.bytes / 1024))} КБ` : '';
+        head.textContent = `Картинка${preview.path ? ` · ${preview.path}` : ''} · ${preview.mime}${size}`;
+        const body = document.createElement('div');
+        body.className = 'agent-tool-image-body';
+        const image = document.createElement('img');
+        image.className = 'agent-tool-image-view';
+        image.src = `data:${preview.mime};base64,${preview.data}`;
+        image.alt = preview.path || 'картинка';
+        image.loading = 'lazy';
+        body.appendChild(image);
+        box.append(head, body);
+        card.appendChild(box);
+    }
     // The output of the tool: what the model saw. It is what tells the user **why**
-    // the agent asks the same thing again — the summary alone is only a label.
-    const output = String(payload.output ?? '');
+    // the agent asks the same thing again — the summary alone is only a label. A data
+    // URL of a picture is not an output to read: the picture is above.
+    const output = String(payload.output ?? '')
+        .replace(/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi, '[картинка — в превью выше]');
     if (output.trim()) {
         const box = document.createElement('pre');
         box.className = 'agent-tool-output';
@@ -651,6 +690,7 @@ const saveQuick = () => {
             completionModel: dom.modelCompletion?.value || '',
             mode: state.mode,
             theme: state.theme,
+            effort: dom.effort?.value || '',
         },
     });
 };
@@ -735,6 +775,7 @@ dom.composer.addEventListener('click', (event) => {
 // The choice of the model is a quick setting too.
 dom.modelAgent?.addEventListener('change', saveQuick);
 dom.modelCompletion?.addEventListener('change', saveQuick);
+dom.effort?.addEventListener('change', saveQuick);
 
 dom.composer.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -755,6 +796,9 @@ dom.composer.addEventListener('submit', (event) => {
         mode: state.mode,
         // The model of the run: the choice of the user, or the model of the house.
         model: dom.modelAgent?.value || '',
+        // The effort of the thinking of the run: the choice of the user, or the one of
+        // the house.
+        effort: dom.effort?.value || '',
         // The budget of the turns of the run.
         maxTurns: budget > 0 ? budget : undefined,
         // The attachments of the question: the pictures and the files.
@@ -890,6 +934,10 @@ window.addEventListener('message', (event) => {
         };
         fillModels(dom.modelAgent, state.models.agent, message_.selected?.agent);
         fillModels(dom.modelCompletion, state.models.completion, message_.selected?.completion);
+        // The effort of the thinking: the choice of the user of the last time.
+        if (dom.effort && typeof message_.effort === 'string') {
+            dom.effort.value = message_.effort;
+        }
         // The mode of the work: the choice of the user of the last time.
         const wanted = typeof message_.mode === 'string' && message_.mode ? message_.mode : '';
         if (wanted) {
@@ -964,7 +1012,7 @@ window.addEventListener('message', (event) => {
         return;
     }
     if (message_.type === 'reasoningDone') {
-        reasoningDone();
+        reasoningDone(message_.text);
         return;
     }
     if (message_.type === 'user') {
@@ -1012,6 +1060,7 @@ window.addEventListener('message', (event) => {
     }
     if (message_.type === 'run' && message_.status === 'ended') {
         state.answer = null;
+        state.reasoning = null;
         setRunning(false);
         // The state of the run may be anything the server names: a run that was stopped
         // (`cancelled`), that failed (`failed`), that was cut off (`terminated`) — and
@@ -1113,9 +1162,16 @@ const showDialog = (dialog) => {
     state.tools.clear();
     state.diffs.clear();
     state.answer = null;
+    state.reasoning = null;
     for (const part of dialog.parts ?? []) {
         if (part.kind === 'user') {
             message('user', part.text);
+            continue;
+        }
+        if (part.kind === 'reasoning') {
+            // The thinking of a turn of the past: its own block, as it was.
+            reasoningText(part.text, 'start');
+            reasoningDone(part.text);
             continue;
         }
         if (part.kind === 'agent') {

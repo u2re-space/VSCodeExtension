@@ -41,18 +41,21 @@ suite('agent store', () => {
             completionModel: '',
             mode: 'auto',
             theme: 'native',
+            effort: '',
         });
         await store.saveQuick({
             model: 'deepseek/deepseek-v4.1-flash',
             completionModel: 'minimax/minimax-m3.1-flash',
             mode: 'code',
             theme: 'light',
+            effort: 'high',
         });
         assert.deepStrictEqual(store.quick(), {
             model: 'deepseek/deepseek-v4.1-flash',
             completionModel: 'minimax/minimax-m3.1-flash',
             mode: 'code',
             theme: 'light',
+            effort: 'high',
         });
         assert.ok(memento.map.has(SETTINGS_KEY));
     });
@@ -64,22 +67,42 @@ suite('agent store', () => {
             completionModel: '',
             mode: 'auto',
             theme: 'native',
+            effort: '',
         });
         assert.deepStrictEqual(readQuick('nonsense'), {
             model: '',
             completionModel: '',
             mode: 'auto',
             theme: 'native',
+            effort: '',
         });
         assert.deepStrictEqual(readQuick({ mode: 42, model: '   ' }), {
             model: '',
             completionModel: '',
             mode: 'auto',
             theme: 'native',
+            effort: '',
         });
+        // An effort the server does not know is not an effort: the house keeps its own.
+        assert.strictEqual(readQuick({ effort: 'nonsense' }).effort, '');
+        assert.strictEqual(readQuick({ effort: ' xhigh ' }).effort, 'xhigh');
         assert.strictEqual(readDialog(null), null);
         assert.strictEqual(readDialog({}), null);
         assert.strictEqual(readDialog({ id: '', parts: [] }), null);
+    });
+
+    test('the thinking of a turn is kept with the dialog, and bounded', () => {
+        const dialog = readDialog({
+            id: 'one',
+            parts: [
+                { kind: 'reasoning', text: 'сначала читаю правила' },
+                { kind: 'reasoning', text: '' },
+                { kind: 'reasoning', text: 'x'.repeat(9000) },
+            ],
+        });
+        assert.strictEqual(dialog.parts.length, 2, 'an empty thinking is not a part');
+        assert.strictEqual(dialog.parts[0].text, 'сначала читаю правила');
+        assert.strictEqual(dialog.parts[1].text.length, 8000, 'the thinking of a dialog is short');
     });
 
     test('the dialogs of the past are kept, the newest first', async () => {

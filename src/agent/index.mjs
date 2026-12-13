@@ -100,6 +100,13 @@ const previewOf = (name, args) => {
         return `${text.source} → ${text.destination ?? ''}`;
     }
     if (typeof text.command === 'string') {
+        // The machine the command runs on is a part of the question: `ssh user@host` is
+        // not the same thing as a command in the terminal of the window.
+        const target = typeof text.target === 'string' ? text.target.trim().toLowerCase() : '';
+        if (target === 'remote' || target === 'server') {
+            const where = target === 'remote' ? (typeof text.host === 'string' && text.host.trim() ? text.host.trim() : 'remote') : 'server';
+            return `${where}: ${text.command}`;
+        }
         return text.command;
     }
     if (typeof text.query === 'string') {
@@ -350,6 +357,12 @@ export async function agent(context) {
                 ok: message.ok !== false,
                 changes: Array.isArray(message.changes) ? message.changes : [],
             };
+        }
+        if (message.type === 'reasoningDone') {
+            // The thinking of the turn goes into the memory of the dialog: it is the
+            // «why» of the answer, and the dialog of the past shows it again.
+            const text = String(message.text ?? '').trim();
+            return text ? { kind: 'reasoning', text: text.slice(0, 8000) } : null;
         }
         if (message.type === 'diff' && typeof message.path === 'string') {
             // The short view of the difference goes into the memory of the dialog: the
@@ -800,6 +813,9 @@ export async function agent(context) {
         }
         if (message.type === 'status') {
             trace(`status ${message.state ?? ''}: ${String(message.detail ?? '')}`);
+        }
+        if (message.type === 'reasoningDone') {
+            trace(`the thinking: ${String(message.text ?? '').slice(0, 300).replace(/\n/g, ' | ')}`);
         }
     };
 
@@ -1298,6 +1314,8 @@ export async function agent(context) {
                     },
                     // The mode of the work: the choice of the user of the last time.
                     mode: quick.mode || 'auto',
+                    // The effort of the thinking: the choice of the user of the last time.
+                    effort: quick.effort || '',
                 });
                 // The dialogs of the past.
                 post({ type: 'dialogs', dialogs: store.dialogs() });
@@ -1317,6 +1335,7 @@ export async function agent(context) {
                         agent: quick.model || settingsOf().model,
                         completion: quick.completionModel || settingsOf().completionModel,
                     },
+                    effort: quick.effort || '',
                 });
                 return;
             }
@@ -1499,6 +1518,10 @@ export async function agent(context) {
                     // conversation of a run that stopped, so the work continues from
                     // the point where it stopped.
                     continue: continuesRun(message.prompt, bus.lastRun().runId),
+                    // The effort of the thinking: the choice of the panel for this run.
+                    // The bus transport takes it; the protocol of the agent has its own
+                    // modes and no effort.
+                    effort: typeof message.effort === 'string' ? message.effort : '',
                 });
                 if (result && typeof result.then === 'function') {
                     reportSubmit(await result);

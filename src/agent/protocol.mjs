@@ -220,14 +220,16 @@ export const CLIENT_TOOLS = Object.freeze([
     },
     {
         name: 'run_command',
-        description: 'Run a command in the terminal of the editor. The command is the command of the shell named below — write the syntax of that shell, not of another one. Without the name the shell of the terminal of the user answers, and the command may fail.',
+        description: 'Run a command in the terminal of the editor. The command is the command of the shell named below — write the syntax of that shell, not of another one. Without the name the shell of the terminal of the user answers, and the command may fail. `target` says **where** it runs: `host` (the default) is the machine of this window, `server` is the machine of the agent server, `remote` is an SSH host named in `host`. On another machine the command runs in the shell of the login of that machine (bash on Linux), and `cwd` is a path of that machine.',
         category: 'exec',
         parameters: {
             type: 'object',
             properties: {
                 command: { type: 'string', description: 'The line of the command.' },
-                cwd: { type: 'string', description: 'The working directory, relative to the root of the workspace.' },
+                cwd: { type: 'string', description: 'The working directory, relative to the root of the workspace (a path of the target machine for `server` and `remote`).' },
                 shell: { type: 'string', description: 'The interpreter: powershell, pwsh, cmd, bash, sh or zsh. Null = the shell of the machine of the user.' },
+                target: { type: 'string', description: 'Where the command runs: host (the machine of this window, the default), server (the machine of the agent server) or remote (the SSH host of `host`).' },
+                host: { type: 'string', description: 'The SSH host for target=remote: user@host, host:port or an alias of ~/.ssh/config.' },
                 timeout_seconds: { type: 'number', description: 'How long the command may run.' },
             },
             required: ['command'],
@@ -235,7 +237,7 @@ export const CLIENT_TOOLS = Object.freeze([
     },
     {
         name: 'run_script',
-        description: 'Run a script of the workspace of the editor in the terminal of the editor.',
+        description: 'Run a script of the workspace of the editor in the terminal of the editor. A script is a file of this machine: it runs here, and `target` other than host is refused.',
         category: 'exec',
         parameters: {
             type: 'object',
@@ -244,6 +246,7 @@ export const CLIENT_TOOLS = Object.freeze([
                 args: { type: 'array', items: { type: 'string' }, description: 'The arguments of the script.' },
                 cwd: { type: 'string', description: 'The working directory, relative to the root of the workspace.' },
                 shell: { type: 'string', description: 'The interpreter: powershell, pwsh, cmd, bash, sh or zsh.' },
+                target: { type: 'string', description: 'Where the script runs: only host — a script of this machine is not on another one.' },
                 timeout_seconds: { type: 'number', description: 'How long the script may run.' },
             },
             required: ['path'],
@@ -324,10 +327,15 @@ export function clientToolsFor(shell) {
                 ? `The interpreter: powershell, pwsh, cmd, bash, sh or zsh. The shell of this machine is **${known}** — write the syntax of it (a command of another shell fails).`
                 : 'The interpreter: powershell, pwsh, cmd, bash, sh or zsh.',
         };
+        // The words about the machine stay: the shell of the window is one thing, the
+        // machines the command may run on are another.
+        const where = tool.name === 'run_command'
+            ? ' `target` says where it runs: `host` (the default) is the machine of this window, `server` is the machine of the agent server, `remote` is the SSH host of `host`; on another machine the command runs in the shell of the login of that machine.'
+            : ' A script is a file of this machine: it runs here.';
         return {
             ...tool,
             description: known
-                ? `Run a command in the terminal of the editor. The shell of this machine is **${known}**: the command must be the command of that shell.`
+                ? `${tool.name === 'run_command' ? 'Run a command' : 'Run a script of the workspace'} in the terminal of the editor. The shell of this machine is **${known}**: the command must be the command of that shell.${where}`
                 : tool.description,
             parameters: { ...tool.parameters, properties },
         };
@@ -459,7 +467,7 @@ export function toolResultFrame(requestId, result) {
  * @param {{ command: string, prompt: string, cwd: string, approve: string, model?: string, maxTurns?: number, attachments?: object[] }} input
  * @returns {object}
  */
-export function startFrame({ command, prompt, cwd, approve, model, maxTurns, attachments, continue: continues }) {
+export function startFrame({ command, prompt, cwd, approve, model, maxTurns, attachments, effort, summary, continue: continues }) {
     const frame = {
         type: 'start',
         command,
@@ -472,6 +480,15 @@ export function startFrame({ command, prompt, cwd, approve, model, maxTurns, att
     // model when the frame says nothing.
     if (typeof model === 'string' && model.trim()) {
         frame.model = model.trim();
+    }
+    // The thinking of the run: the effort and the detail of the summary the user asked for
+    // in the panel. The frame of the server takes both (`effort`, `summary`), and the
+    // house keeps its own when the frame says nothing.
+    if (typeof effort === 'string' && effort.trim()) {
+        frame.effort = effort.trim();
+    }
+    if (typeof summary === 'string' && summary.trim()) {
+        frame.summary = summary.trim();
     }
     // The budget of the turns: the work of the project needs many of them, and the
     // server has one budget for every run.
@@ -507,7 +524,7 @@ export function startFrame({ command, prompt, cwd, approve, model, maxTurns, att
  * @param {{ command: string, prompt: string, cwd: string, approve: string, phase: any, model?: string, maxTurns?: number, attachments?: object[] }} input
  * @returns {{ frames: object[] }|{ error: string }}
  */
-export function submissionFrame({ command, prompt, cwd, approve, phase, model, maxTurns, attachments, continue: continues }) {
+export function submissionFrame({ command, prompt, cwd, approve, phase, model, maxTurns, attachments, effort, summary, continue: continues }) {
     if (typeof prompt !== 'string' || prompt.trim() === '') {
         return { error: 'empty' };
     }
@@ -521,7 +538,7 @@ export function submissionFrame({ command, prompt, cwd, approve, phase, model, m
     if (typeof cwd !== 'string' || cwd.trim() === '') {
         return { error: 'no-workspace' };
     }
-    const start = startFrame({ command, prompt, cwd, approve, model, maxTurns, attachments, continue: continues });
+    const start = startFrame({ command, prompt, cwd, approve, model, maxTurns, attachments, effort, summary, continue: continues });
     if (running && phase.runId) {
         return { frames: [{ type: 'cancel', runId: phase.runId }, start] };
     }
@@ -676,6 +693,7 @@ export function toolLabelOf(name) {
         copy_path: 'копирование',
         run_command: 'команда',
         run_script: 'скрипт',
+        view_image: 'просмотр картинки',
     };
     return words[text] ?? text;
 }
@@ -729,6 +747,19 @@ export function panelMessageFromEvent(event) {
     if (event.type === 'tool.call.done' || event.type === 'tool.exec.done') {
         const name = String(event.name ?? 'tool');
         const summary = event.summary || (event.ok ? 'готово' : 'ошибка');
+        // The picture of a tool that looks at one (`view_image`): a small copy of it, so
+        // the panel shows the picture itself and not the base64 of it.
+        const raw = event.preview && typeof event.preview === 'object' ? event.preview : null;
+        const preview = raw && typeof raw.data === 'string' && raw.data && typeof raw.mime === 'string'
+            ? {
+                mime: raw.mime,
+                data: raw.data,
+                width: Number.isSafeInteger(raw.width) ? raw.width : 0,
+                height: Number.isSafeInteger(raw.height) ? raw.height : 0,
+                bytes: Number.isSafeInteger(raw.bytes) ? raw.bytes : 0,
+                path: typeof raw.path === 'string' ? raw.path : '',
+            }
+            : null;
         return {
             type: 'tool',
             phase: 'done',
@@ -744,6 +775,7 @@ export function panelMessageFromEvent(event) {
             // asking the same thing.
             output: typeof event.output === 'string' ? event.output : '',
             error: typeof event.error === 'string' ? event.error : '',
+            preview,
         };
     }
     if (event.type === 'warning') {

@@ -539,6 +539,73 @@ function scriptLine(absPath, shell, args) {
     return [chosen, quoteSh(absPath), ...extra.map(quoteSh)].join(' ');
 }
 
+/** The places a command of the editor may run. */
+const TARGETS = ['auto', 'host', 'server', 'remote'];
+
+/**
+ * The destination of SSH out of what the user or the model wrote.
+ *
+ * It takes what a user writes when he thinks of a machine: `192.168.0.110`,
+ * `U2RE@192.168.0.110`, `host:2222`, `[::1]:2222`, an alias of `~/.ssh/config`, or a
+ * whole `ws://…` address of the setting of the server.
+ *
+ * @param {string} text
+ * @returns {{ destination: string, port: string }|null}
+ */
+function sshDestination(text) {
+    let value = String(text ?? '').trim();
+    if (!value) {
+        return null;
+    }
+    value = value.replace(/^(wss?|https?):\/\//i, '').replace(/\/.*$/, '');
+    const at = value.lastIndexOf('@');
+    const user = at >= 0 ? value.slice(0, at) : '';
+    let host = at >= 0 ? value.slice(at + 1) : value;
+    let port = '';
+    const bracketed = /^\[([^\]]+)\](?::(\d+))?$/.exec(host);
+    if (bracketed) {
+        host = bracketed[1];
+        port = bracketed[2] ?? '';
+    } else {
+        const colon = host.lastIndexOf(':');
+        if (colon > 0 && /^\d+$/.test(host.slice(colon + 1))) {
+            port = host.slice(colon + 1);
+            host = host.slice(0, colon);
+        }
+    }
+    if (!host || /\s/.test(host)) {
+        return null;
+    }
+    return { destination: `${user ? `${user}@` : ''}${host}`, port };
+}
+
+/** Whether the machine of the server is the machine of the window (or is not named). */
+function isLocalMachine(host) {
+    const name = String(host ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+    return !name || name === 'localhost' || name === '127.0.0.1' || name === '::1' || name === '0.0.0.0';
+}
+
+/**
+ * The line of the terminal that runs a command on another machine.
+ *
+ * The command goes to `ssh` as **one** argument, quoted for the shell of the terminal;
+ * the remote side runs it in the shell of the login of that machine.
+ *
+ * @param {{ destination: string, port: string, remote: string, shell: string }} options
+ * @returns {string}
+ */
+function sshLine({ destination, port, remote, shell }) {
+    const quoted = shell === 'cmd' ? quoteCmd(remote) : shell === 'bash' || shell === 'sh' || shell === 'zsh' ? quoteSh(remote) : quotePwsh(remote);
+    return `ssh -o BatchMode=yes${port ? ` -p ${port}` : ''} ${destination} -- ${quoted}`;
+}
+
+/** The command line of the remote side: the command, in the directory it was asked for. */
+function remoteCommandLine(command, cwd) {
+    const text = String(command ?? '');
+    const dir = String(cwd ?? '').trim();
+    return dir ? `cd ${quoteSh(dir)} && ${text}` : text;
+}
+
 function commandReport(result, timeoutMs) {
     const status = result.cancelled
         ? 'отменена'
@@ -850,6 +917,13 @@ export function createWorkspaceIo(vscode, root) {
         suppressHistory: true,
         /** The shell of the commands of the agent: the default of the machine of the user. */
         shell: defaultShell(vscode),
+        /**
+         * The machine of the server of the agent, when it is not this one
+         * (`vext.agent.host`). A command with `target: 'server'` runs there.
+         */
+        get serverHost() {
+            return String(vscode?.workspace?.getConfiguration?.()?.get?.('vext.agent.host') ?? '').trim();
+        },
         /**
          * The visibility of the terminal of the agent: `show`, `hide` or `close`.
          *
@@ -1648,12 +1722,57 @@ async function deleteFileTool(args, io) {
     };
 }
 
+/**
+ * The machine a command runs on, when it is not the machine of the window.
+ *
+ * `server` — the machine of the server of the agent (`vext.agent.host`); when the server
+ * is on this machine, the command runs here. `remote` — the SSH host the model named.
+ *
+ * @param {object} args
+ * @param {object} io
+ * @returns {{ destination: string, port: string }|null} `null` — the machine of the window
+ */
+function otherMachine(args, io) {
+    const target = String(args?.target ?? 'auto').trim().toLowerCase() || 'auto';
+    if (!TARGETS.includes(target)) {
+        throw new Error(`target: ${TARGETS.join(' | ')}`);
+    }
+    if (target === 'auto' || target === 'host') {
+        return null;
+    }
+    if (target === 'server') {
+        const raw = io?.serverHost ?? '';
+        return isLocalMachine(raw) ? null : sshDestination(raw);
+    }
+    const parsed = sshDestination(args?.host);
+    if (!parsed) {
+        throw new Error('Для target=remote укажите host: user@host, host:port или алиас ~/.ssh/config.');
+    }
+    return parsed;
+}
+
 async function runCommandTool(args, io, signal) {
     if (typeof args.command !== 'string' || !args.command.trim()) {
         throw new Error('Пустая команда.');
     }
-    const cwd = args.cwd ? (await resolveInside(io, args.cwd)).abs : io.root;
     const timeoutMs = commandTimeout(args);
+    const machine = otherMachine(args, io);
+    if (machine) {
+        // Another machine: the command goes through the `ssh` of this one, in the shell
+        // of the login of that machine. The directory is a path of that machine.
+        const line = sshLine({
+            ...machine,
+            remote: remoteCommandLine(args.command, args.cwd),
+            shell: io.shell ?? 'powershell',
+        });
+        const result = await io.spawn({ commandLine: line }, { cwd: io.root, timeoutMs, signal });
+        if (signal?.aborted) {
+            throw abortError();
+        }
+        const report = commandReport(result, timeoutMs);
+        return { output: `machine: ${machine.destination}\n${report.output}`, summary: `${machine.destination}: ${report.summary}` };
+    }
+    const cwd = args.cwd ? (await resolveInside(io, args.cwd)).abs : io.root;
     // The shell is named: the model writes the commands of the shell it knows, and the
     // terminal of the editor has its own default. Without the name the command went to
     // the terminal as it was written, and the model read file after file after the
@@ -1674,6 +1793,10 @@ async function runScriptTool(args, io, signal) {
     const info = await io.stat(abs);
     if (!info?.isFile) {
         throw new Error(`Файл не найден: ${args.path}`);
+    }
+    if (otherMachine(args, io)) {
+        // The script is a file of this machine, and that machine does not have it.
+        throw new Error('Скрипт лежит на этой машине, и на другой его нет: запустите его здесь (target=host) или передайте его текст командой run_command с target=remote.');
     }
     const cwd = args.cwd ? (await resolveInside(io, args.cwd)).abs : io.root;
     const timeoutMs = commandTimeout(args);

@@ -48,7 +48,12 @@ export const DEFAULT_QUICK = Object.freeze({
     completionModel: '',
     mode: 'auto',
     theme: 'native',
+    // The effort of the thinking of the run: empty means the setting of the house.
+    effort: '',
 });
+
+/** The efforts the server knows (`reasoningEfforts` of its configuration). */
+const EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 
 /**
  * The cleaner of the quick settings.
@@ -67,11 +72,13 @@ export function readQuick(value) {
     };
     const mode = text('mode');
     const theme = text('theme');
+    const effort = text('effort');
     return {
         model: text('model'),
         completionModel: text('completionModel'),
         mode: mode || DEFAULT_QUICK.mode,
         theme: theme || DEFAULT_QUICK.theme,
+        effort: EFFORTS.has(effort) ? effort : '',
     };
 }
 
@@ -156,6 +163,12 @@ function readPart(value) {
     const text = typeof value.text === 'string' ? value.text.slice(0, 20000) : '';
     if (kind === 'user' || kind === 'agent') {
         return text ? { kind, text } : null;
+    }
+    if (kind === 'reasoning') {
+        // The thinking of the model: it is kept, but short — the state of the extension is
+        // not a place for a diary of every thought.
+        const thought = typeof value.text === 'string' ? value.text.slice(0, 8000) : '';
+        return thought ? { kind, text: thought } : null;
     }
     if (kind === 'line') {
         const level = typeof value.level === 'string' ? value.level : 'info';

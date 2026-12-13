@@ -26,7 +26,7 @@ const {
 } = __agentTest;
 
 const {
-    nextDelay, submissionFrame, approveFrame, completionRequest, acceptCompletion,
+    nextDelay, submissionFrame, startFrame, approveFrame, completionRequest, acceptCompletion,
     panelMessageFromEvent, panelMessageFromHub, FULL_BYTES,
     PROCESSABLE, claimFrames, toolResultFrame,
     CLIENT_NAME, CLIENT_TOOLS, helloFrame, toolsRegisterFrame, toolCallRequest, runTitle, isOwnRun,
@@ -304,6 +304,30 @@ suite('agent endpoint', () => {
 });
 
 suite('agent protocol', () => {
+    test('the frame of a run carries the effort of the thinking the panel chose', () => {
+        const frame = startFrame({ command: 'run', prompt: 'x', cwd: '/p', approve: 'ask', effort: ' high ' });
+        assert.strictEqual(frame.effort, 'high');
+        const plain = startFrame({ command: 'run', prompt: 'x', cwd: '/p', approve: 'ask' });
+        assert.strictEqual(plain.effort, undefined, 'the house keeps its own effort when the frame says nothing');
+        const submission = submissionFrame({ command: 'run', prompt: 'x', cwd: '/p', approve: 'ask', phase: null, effort: 'low' });
+        assert.strictEqual(submission.frames[0].effort, 'low');
+    });
+
+    test('the picture of a tool that looks at one comes to the panel', () => {
+        const message = panelMessageFromEvent({
+            type: 'tool.call.done',
+            name: 'view_image',
+            callId: 'c1',
+            ok: true,
+            summary: 'ok',
+            output: 'The picture is ready',
+            preview: { mime: 'image/jpeg', data: 'AAAA', width: 10, height: 5, bytes: 3, path: 'a.png', extra: 'dropped' },
+        });
+        assert.deepStrictEqual(message.preview, { mime: 'image/jpeg', data: 'AAAA', width: 10, height: 5, bytes: 3, path: 'a.png' });
+        assert.strictEqual(message.label, 'просмотр картинки');
+        assert.strictEqual(panelMessageFromEvent({ type: 'tool.call.done', name: 'view_image', ok: true }).preview, null);
+    });
+
     test('doubles the reconnect delay up to 30 seconds', () => {
         assert.strictEqual(nextDelay(0), 2000);
         assert.strictEqual(nextDelay(2000), 4000);
@@ -2918,5 +2942,77 @@ suite('agent acp', () => {
         const answered = state.stdin.find((line) => line.includes('perm-1'));
         assert.ok(answered);
         assert.deepStrictEqual(JSON.parse(answered.trim()).result.outcome.optionId, 'allow-once');
+    });
+});
+
+suite('the target of a command of the editor', () => {
+    const fakeIo = (overrides = {}) => {
+        const calls = [];
+        return {
+            calls,
+            root: process.cwd(),
+            shell: 'powershell',
+            serverHost: '',
+            stat: async () => ({ isFile: true, isSymbolicLink: false }),
+            realpath: async (target) => target,
+            async spawn(spec, options = {}) {
+                calls.push({ commandLine: spec.commandLine, cwd: options.cwd });
+                return { exitCode: 0, stdout: 'ok', stderr: '', durationMs: 1, timedOut: false, cancelled: false, truncated: false, error: null };
+            },
+            ...overrides,
+        };
+    };
+
+    test('a command runs on the machine of the window by default', async () => {
+        const io = fakeIo();
+        const result = await executeProcessing({ name: 'run_command', args: { command: 'echo hi' } }, io);
+        assert.ok(!result?.error, result?.error);
+        assert.ok(!io.calls[0].commandLine.includes('ssh '), io.calls[0].commandLine);
+        assert.match(io.calls[0].commandLine, /echo hi/);
+    });
+
+    test('a command of an SSH host goes through ssh, with the directory of that machine', async () => {
+        const io = fakeIo();
+        const result = await executeProcessing({
+            name: 'run_command',
+            args: { command: 'uname -srm', target: 'remote', host: 'u2re-dev@192.168.0.200', cwd: '/home/u2re-dev/TestDir' },
+        }, io);
+        assert.ok(!result?.error, result?.error);
+        const line = io.calls[0].commandLine;
+        assert.match(line, /^ssh -o BatchMode=yes u2re-dev@192\.168\.0\.200 -- /);
+        // The remote line is one argument of ssh, quoted for the shell of the terminal.
+        assert.ok(line.includes('cd ') && line.includes('/home/u2re-dev/TestDir') && line.includes('&& uname -srm'), line);
+        assert.match(String(result.output), /^machine: u2re-dev@192\.168\.0\.200/);
+    });
+
+    test('a port of the host is passed to ssh', async () => {
+        const io = fakeIo();
+        await executeProcessing({ name: 'run_command', args: { command: 'uptime', target: 'remote', host: 'box:2222' } }, io);
+        assert.match(io.calls[0].commandLine, /^ssh -o BatchMode=yes -p 2222 box -- /);
+    });
+
+    test('the machine of the server is another machine only when it is not this one', async () => {
+        const remote = fakeIo({ serverHost: 'U2RE@192.168.0.110' });
+        await executeProcessing({ name: 'run_command', args: { command: 'ver', target: 'server' } }, remote);
+        assert.match(remote.calls[0].commandLine, /^ssh -o BatchMode=yes U2RE@192\.168\.0\.110 -- /);
+        const local = fakeIo({ serverHost: '127.0.0.1' });
+        await executeProcessing({ name: 'run_command', args: { command: 'ver', target: 'server' } }, local);
+        assert.ok(!local.calls[0].commandLine.includes('ssh '), local.calls[0].commandLine);
+    });
+
+    test('a remote command without a host is refused, and so is an unknown target', async () => {
+        const io = fakeIo();
+        const noHost = await executeProcessing({ name: 'run_command', args: { command: 'x', target: 'remote' } }, io);
+        assert.match(String(noHost?.error), /host/);
+        const unknown = await executeProcessing({ name: 'run_command', args: { command: 'x', target: 'moon' } }, io);
+        assert.match(String(unknown?.error), /target/);
+        assert.strictEqual(io.calls.length, 0, 'nothing ran');
+    });
+
+    test('a script of this machine does not run on another one', async () => {
+        const io = fakeIo();
+        const result = await executeProcessing({ name: 'run_script', args: { path: 'build.sh', target: 'remote', host: 'box' } }, io);
+        assert.match(String(result?.error), /на другой/);
+        assert.strictEqual(io.calls.length, 0, 'nothing ran');
     });
 });
