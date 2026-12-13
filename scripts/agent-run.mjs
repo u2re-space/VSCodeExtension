@@ -197,7 +197,12 @@ const bus = createBus({
         tools.push(name);
         const result = await executeProcessing(frame, diskIo(root), signal);
         const summary = result?.error ? `ошибка: ${result.error}` : String(result?.summary ?? 'готово');
-        say(`tool  ${name} — ${summary.slice(0, 200)}`);
+        // What exactly was asked: a command is a line of the shell, a file is a path.
+        const asked = frame?.args ?? {};
+        const what = name === 'run_command'
+            ? ` ${String(asked.command ?? '').slice(0, 160)}`
+            : (typeof asked.path === 'string' ? ` ${asked.path}` : '');
+        say(`tool  ${name}${what} — ${summary.slice(0, 200)}`);
         return result;
     },
     onMessage: (message) => {
