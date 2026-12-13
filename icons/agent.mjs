@@ -200,9 +200,10 @@ const answerDone = () => {
 /**
  * The thinking of the model.
  *
- * The thinking comes in pieces, and the markdown of a piece is not the markdown of the
- * whole — so the pieces are shown as they come, and the whole of it is rendered as the
- * markdown of it when the turn is over.
+ * The thinking comes in pieces, and the pieces are shown **as markdown while they come**:
+ * a list that is cut in the middle is not a list, so the whole text is rendered again —
+ * but not more often than the browser draws. A newline of the thinking is a newline of
+ * the page (`breaks` of the parser).
  *
  * The block is **open**: the user wants to see the thinking while it comes, and a long one
  * is folded by hand. Every turn has its own block — the thinking of the turn before must
@@ -225,11 +226,21 @@ const reasoningText = (text, phase) => {
         body.className = 'agent-reasoning-body';
         box.append(summary, body);
         dom.log.appendChild(box);
-        state.reasoning = { box, body, raw: '', done: false };
+        state.reasoning = { box, body, raw: '', done: false, frame: 0 };
     }
     state.reasoning.raw += String(text ?? '');
-    // The pieces are the text: the markdown of a cut list is not a list.
-    state.reasoning.body.textContent = state.reasoning.raw;
+    const block = state.reasoning;
+    if (!block.frame) {
+        const draw = () => {
+            block.frame = 0;
+            block.body.innerHTML = renderMarkdown(block.raw);
+            scrollDown();
+        };
+        block.frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(draw) : 0;
+        if (!block.frame) {
+            draw();
+        }
+    }
     scrollDown();
 };
 
@@ -251,6 +262,9 @@ const reasoningDone = (text) => {
     }
     if (whole && !state.reasoning.raw) {
         state.reasoning.raw = whole;
+    }
+    if (state.reasoning.frame && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(state.reasoning.frame);
     }
     state.reasoning.body.innerHTML = renderMarkdown(state.reasoning.raw);
     state.reasoning.done = true;
