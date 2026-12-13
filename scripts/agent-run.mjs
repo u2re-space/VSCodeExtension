@@ -22,7 +22,7 @@
  */
 import { createBus } from '../src/agent/bus.mjs';
 import { executeProcessing } from '../src/agent/processing.mjs';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -135,7 +135,16 @@ function diskIo(root) {
         async spawn({ commandLine }, { cwd, timeoutMs, signal }) {
             return await new Promise((resolve) => {
                 const began = Date.now();
-                const child = spawn(commandLine, { cwd, shell: true, windowsHide: true, signal });
+                // The line is the line of the shell of the io (`powershell … -Command
+                // '<the command>'`, `bash -lc '<the command>'`): it is given to **that**
+                // shell. `shell: true` would give it to cmd.exe, which takes a single
+                // quote as a part of a word — and the command answers nothing.
+                const shell = String(opts.shell ?? 'powershell').toLowerCase();
+                const posix = shell === 'bash' || shell === 'sh' || shell === 'zsh';
+                const program = posix ? shell : resolvePowerShell(shell === 'pwsh' ? 'pwsh' : 'powershell');
+                const child = program
+                    ? spawn(program, posix ? ['-lc', commandLine] : ['-NoProfile', '-NonInteractive', '-Command', commandLine], { cwd, windowsHide: true, signal })
+                    : spawn(commandLine, { cwd, shell: true, windowsHide: true, signal });
                 let stdout = '';
                 let stderr = '';
                 let timedOut = false;
@@ -161,6 +170,22 @@ const statuses = [];
 let answer = '';
 let thinking = 0;
 let ended = null;
+
+/** The PowerShell that answers on this machine: `powershell`, or `pwsh` when only it is there. */
+let powerShell = null;
+function resolvePowerShell(wanted) {
+    if (powerShell) {
+        return powerShell;
+    }
+    for (const name of wanted === 'pwsh' ? ['pwsh'] : ['powershell', 'pwsh']) {
+        const probe = spawnSync(name, ['-NoProfile', '-NonInteractive', '-Command', 'exit 0'], { windowsHide: true });
+        if (!probe.error) {
+            powerShell = name;
+            return name;
+        }
+    }
+    return null;
+}
 
 const bus = createBus({
     WebSocketImpl: globalThis.WebSocket,
