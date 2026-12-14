@@ -1,6 +1,7 @@
 import { PROCESSABLE, TOOL_ALIASES } from './protocol.mjs';
 import { fragmentOf, stateBlock } from './file-state.mjs';
 import { buildPatch } from './diff.mjs';
+import { checkCode, problemsText } from './code-check.mjs';
 import { withMachinePath } from '../fs/machine-path.ts';
 import { resolveRealPathOrSelf } from '../fs/realpath.ts';
 
@@ -1565,6 +1566,19 @@ async function writeFileTool(args, io) {
     const existing = await io.stat(abs);
     if (existing?.isDirectory) {
         throw new Error(`По этому пути находится каталог: ${rel}`);
+    }
+    // **The check at the door.** A file that does not parse — a broken JSON, an unclosed
+    // bracket, a string without an end, an `@use` of an ordinary CSS file — must not reach
+    // the disk: the build fails on it later, and a turn of the agent is spent on it.
+    if (args.force !== true) {
+        const checked = checkCode(rel, args.content);
+        if (checked.problems.length) {
+            return {
+                error: `Файл ${rel} не записан: в тексте ${checked.problems.length} проблем(ы) (${checked.kind}).\n${problemsText(checked.problems)}\nИсправь текст и запиши снова — или запиши с force=true, когда текст не должен разбираться.`,
+                output: stateOf(rel, args.content, 'Текст, который не прошёл проверку'),
+                summary: `! ${rel}`,
+            };
+        }
     }
     // **Что там.** Провал записи должен сказать модели, что в файле: иначе она читает
     // файл снова — а чтение она уже платила.

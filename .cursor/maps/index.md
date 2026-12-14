@@ -29,6 +29,7 @@ Do not start with repo-wide Grep. Open one row, then search inside that file.
 | The temp of the house (the RAM disk) | `src/fs/ramdisk.ts` |
 | WordPress of the house | `src/views/wordpress.ts` (the extension), `submodules/u2ai-webdev/src/generate/wordpress.js` (the kinds) |
 | A server on another machine / SSH hosts | `src/agent/endpoint.mjs` (`vext.agent.host`, `resolveRemoteEndpoint`), `submodules/u2ai-server/src/agent/remote.js` (hosts, tunnels, mounts), `submodules/u2ai-shared/src/remote/index.js` (the SSH layer) |
+| The check of a file before it is written | `src/agent/code-check.mjs` (the copy of the extension), `submodules/u2ai-shared/src/code/code-check.js` (the rules), `submodules/u2ai-server/src/tools/filesystem.js` (`writeTextFile`, `force`) |
 | Custom explorer actions | `src/explorer/customActions.ts` |
 | HTML ↔ Markdown | `src/editor/markdown.ts` |
 | MathML ↔ LaTeX | `src/editor/mathcopy.ts` |

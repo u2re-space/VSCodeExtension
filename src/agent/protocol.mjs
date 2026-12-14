@@ -167,7 +167,7 @@ export const CLIENT_TOOLS = Object.freeze([
     },
     {
         name: 'write_file',
-        description: 'Create or overwrite a file of the workspace of the editor.',
+        description: 'Create or overwrite a file of the workspace of the editor. The text is checked before it is written: a JSON that does not parse, an unclosed bracket or string, an `@use` of an ordinary CSS file are refused with the line of the mistake, and the file is not written.',
         category: 'write',
         parameters: {
             type: 'object',
@@ -175,6 +175,7 @@ export const CLIENT_TOOLS = Object.freeze([
                 path: { type: 'string', description: 'The path, relative to the root of the workspace.' },
                 content: { type: 'string', description: 'The text of the file.' },
                 overwrite: { type: 'boolean', description: 'The file may be overwritten.' },
+                force: { type: 'boolean', description: 'Write the text without the check (a fixture, a generated file).' },
             },
             required: ['path', 'content'],
         },
