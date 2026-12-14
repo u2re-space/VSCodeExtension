@@ -24,6 +24,7 @@ Do not start with repo-wide Grep. Open one row, then search inside that file.
 | Modes of the work / budget of the turns | `src/agent/html.mjs` (`MODES`), `src/agent/protocol.mjs` (`startFrame`) |
 | Panel styles / themes | `icons/webview.css` |
 | Panel preview harness | `scripts/preview-agent.mjs` |
+| The check of the scroll of the panel | `scripts/check-panel-scroll.mjs` (the same harness as `scripts/check-panel-layout.mjs`) |
 | Symlink / relink | `src/explorer/symlink.ts` |
 | The real name of a path (RAM disk, share) | `src/fs/realpath.ts` |
 | The temp of the house (the RAM disk) | `src/fs/ramdisk.ts` |

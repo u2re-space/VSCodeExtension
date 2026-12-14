@@ -88,14 +88,41 @@ const icon = (name) => {
     return svg;
 };
 
-const scrollDown = () => {
-    dom.log.scrollTop = dom.log.scrollHeight;
-};
+/**
+ * The conversation follows the bottom only while the user is there.
+ *
+ * Every piece of the life of a run — a line, a piece of the answer, a card of a tool —
+ * used to push the log to the bottom, so a user who scrolled up to read something was
+ * thrown to the end of the dialog at the next update. The position of the user is the
+ * rule now: the log follows the bottom only while the user is there, and a jump happens
+ * only when the user asked for it — his own message, a dialog he opened.
+ */
+let stick = true;
 
 const atBottom = () => {
     const gap = dom.log.scrollHeight - dom.log.scrollTop - dom.log.clientHeight;
     return gap < 48;
 };
+
+const scrollDown = (force = false) => {
+    if (!force && !stick) {
+        return;
+    }
+    dom.log.scrollTop = dom.log.scrollHeight;
+    stick = true;
+};
+
+// The place of the user is read from the scroll itself: while he is at the bottom the
+// conversation follows the new pieces, and as soon as he leaves it the log stands still.
+dom.log.addEventListener('scroll', () => {
+    stick = atBottom();
+}, { passive: true });
+
+// The webview restores the position of the scroll it had before: a panel that was
+// reopened would jump to a place the user does not remember. The panel places itself.
+if ('scrollRestoration' in history) {
+    history.scrollRestoration = 'manual';
+}
 
 const showEmpty = () => {
     if (dom.log.childElementCount > 0) {
@@ -162,7 +189,9 @@ const message = (role, text) => {
         row.textContent = text;
     }
     dom.log.appendChild(row);
-    scrollDown();
+    // The message of the user is the one thing he asked to see: the log jumps to it even
+    // when he was reading something above.
+    scrollDown(role === 'user');
     return row;
 };
 
@@ -567,7 +596,8 @@ function showDiff(entry, full) {
     entry.box.dataset.state = full ? 'full' : 'brief';
     entry.toggle.setAttribute('aria-expanded', full ? 'true' : 'false');
     entry.toggle.textContent = full ? 'Свернуть' : 'Полный diff';
-    scrollDown();
+    // The user opened the difference himself: the log must stay where he is looking, and
+    // the card he opened must not be pushed out of sight by a jump to the bottom.
 }
 
 /**
@@ -1137,6 +1167,10 @@ const renderHistory = (list) => {
     if (!dom.historyList) {
         return;
     }
+    // The list is rebuilt at every update of the dialogs, and a list that was emptied
+    // loses its place: the user who reads the history is thrown to the top. The place
+    // is kept, whatever the list is rebuilt with — the panel is the part that scrolls.
+    const top = dom.historyPanel?.scrollTop ?? 0;
     dom.historyList.textContent = '';
     if (!state.dialogs.length) {
         const note = document.createElement('div');
@@ -1164,6 +1198,9 @@ const renderHistory = (list) => {
             vscode.postMessage({ type: 'dialog', id: dialog.id });
         });
         dom.historyList.appendChild(row);
+    }
+    if (dom.historyPanel) {
+        dom.historyPanel.scrollTop = top;
     }
 };
 
@@ -1217,7 +1254,9 @@ const showDialog = (dialog) => {
             }
         }
     }
-    scrollDown();
+    // The dialog was opened by the user: he sees the end of it, whatever he was reading
+    // before.
+    scrollDown(true);
 };
 
 dom.history?.addEventListener('click', () => {
