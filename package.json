@@ -695,6 +695,7 @@
                     "type": "string",
                     "enum": [
                         "deepseek/deepseek-v4.1-flash",
+                        "deepseek/deepseek-v4.1-flash-1214",
                         "minimax/minimax-m3.1-flash",
                         "minimax/minimax-m4",
                         "moonshotai/kimi-k3",

@@ -439,6 +439,13 @@ answers the caret.
 The default model of the server is `minimax/minimax-m3.1-flash`; the server falls back to
 `moonshotai/kimi-k3` and `openai/gpt-5.1` when the model of the run is not free.
 
+Among the models of the agent there is `deepseek/deepseek-v4.1-flash-1214` — the DeepSeek V4.1
+Flash of the 14th of December 2026, the snapshot whose card names the coding agents. Pick it in
+the picker of the panel for one run, or name it in `vext.agent.model`. It takes the reasoning
+off without a refusal, so the ghost text may name it too (`vext.agent.completion.model`) — it
+is the cheaper of the two DeepSeek. The two names differ by the date, and they are two models:
+`deepseek/deepseek-v4.1-flash` stays the model of the ghost text by default.
+
 The ghost text comes over the WebSocket of the bus. When the bus does not answer the
 request, the extension takes the HTTP route `/v1/complete` of the same server.
 

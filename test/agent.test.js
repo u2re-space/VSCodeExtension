@@ -1575,6 +1575,33 @@ suite('agent models', () => {
         assert.strictEqual(deepseek.title, 'minimax/minimax-m3.1-flash');
     });
 
+    test('the DeepSeek of the 14th of December is a model of the agent, and the completion may name it', () => {
+        // The server publishes the model in a family of its own: the agent picks it by name,
+        // and the label keeps the date — the two DeepSeek differ by it.
+        const house = {
+            ...config,
+            modelFamilies: { ...config.modelFamilies, deepseek: ['deepseek/deepseek-v4.1-flash-1214'] },
+        };
+        const agent = modelOptions(house, 'agent');
+        const flash = agent.find((option) => option.id === 'deepseek/deepseek-v4.1-flash-1214');
+        assert.strictEqual(flash.label, 'deepseek-v4.1-flash-1214');
+        assert.strictEqual(flash.title, 'deepseek/deepseek-v4.1-flash-1214');
+        assert.strictEqual(flash.group, false);
+        assert.ok(agent.some((option) => option.id === 'family:deepseek' && option.group === true));
+        // The completion may name the same model, and it keeps its own model first.
+        const completion = modelOptions(house, 'completion');
+        assert.ok(completion.some((option) => option.id === 'deepseek/deepseek-v4.1-flash-1214'));
+        assert.strictEqual(modelNames(house, 'completion')[0], 'deepseek/deepseek-v4.1-flash');
+        // The settings take the name as it is — for the agent and for the completion alike.
+        const both = (key) => (key === 'vext.agent.model' || key === 'vext.agent.completion.model' ? 'deepseek/deepseek-v4.1-flash-1214' : undefined);
+        const named = readAgentSettings(both);
+        assert.strictEqual(named.model, 'deepseek/deepseek-v4.1-flash-1214');
+        assert.strictEqual(named.completionModel, 'deepseek/deepseek-v4.1-flash-1214');
+        // Without a choice of its own the completion keeps its default — the other DeepSeek.
+        const agentOnly = readAgentSettings((key) => (key === 'vext.agent.model' ? 'deepseek/deepseek-v4.1-flash-1214' : undefined));
+        assert.strictEqual(agentOnly.completionModel, 'deepseek/deepseek-v4.1-flash');
+    });
+
     test('the catalog is read from the configuration of the server', async () => {
         const client = {
             async readResource(uri) {
@@ -1990,6 +2017,9 @@ suite('agent settings', () => {
         // The model of the completion is separate from the model of the agent.
         assert.strictEqual(completionModel.default, 'deepseek/deepseek-v4.1-flash');
         assert.ok(completionModel.enum.includes('deepseek/deepseek-v4.1-flash'));
+        // The DeepSeek of the agent is fit for the ghost text too: it is in the list, and the
+        // default of the completion stays the other DeepSeek.
+        assert.ok(completionModel.enum.includes('deepseek/deepseek-v4.1-flash-1214'));
         assert.ok(completionModel.enum.includes('group:small'));
         assert.match(completionModel.description, /separate from the model of the agent/);
         const server = pkg.contributes.configuration.properties['vext.agent.server'];
