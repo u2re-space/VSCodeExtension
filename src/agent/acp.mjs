@@ -150,6 +150,12 @@ const LABEL_OF = Object.freeze({
     run_script: 'скрипт',
     subagent: 'под-агент',
     code_mode: 'программа',
+    write_ready: 'готовность к записи',
+    ready_write: 'готовность к записи',
+    web_rules: 'правила веб-работы',
+    web_guidance: 'гайды веб-платформы',
+    web_setup: 'подготовка веб-проекта',
+    web_check: 'проверка веб-проекта',
 });
 
 const labelOf = (name) => LABEL_OF[String(name ?? '')] ?? String(name ?? 'инструмент');

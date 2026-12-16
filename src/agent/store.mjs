@@ -187,6 +187,30 @@ function readPart(value) {
         }
         return { kind, name, label, summary, ok, changes };
     }
+    if (kind === 'write') {
+        const path = typeof value.path === 'string' ? value.path.slice(0, 400) : '';
+        if (!path) {
+            return null;
+        }
+        const edits = Array.isArray(value.edits)
+            ? value.edits
+                .filter((edit) => edit && Number.isSafeInteger(edit.from) && Number.isSafeInteger(edit.to))
+                .slice(0, 20)
+                .map((edit) => ({ from: edit.from, to: edit.to }))
+            : [];
+        const state = typeof value.state === 'string' ? value.state.slice(0, 8000) : '';
+        return {
+            kind,
+            callId: typeof value.callId === 'string' ? value.callId.slice(0, 80) : '',
+            path,
+            ok: value.ok !== false,
+            bytes: Number.isSafeInteger(value.bytes) ? value.bytes : 0,
+            mode: typeof value.mode === 'string' ? value.mode.slice(0, 20) : 'whole',
+            error: typeof value.error === 'string' ? value.error.slice(0, 1000) : '',
+            edits,
+            state,
+        };
+    }
     if (kind === 'diff') {
         const path = typeof value.path === 'string' ? value.path.slice(0, 400) : '';
         const rows = Array.isArray(value.rows)

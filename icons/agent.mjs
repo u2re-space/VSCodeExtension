@@ -61,6 +61,12 @@ const TOOL_GLYPH = {
     copy_path: 'copy',
     run_command: 'terminal-window',
     run_script: 'terminal-window',
+    write_ready: 'pencil-simple',
+    ready_write: 'pencil-simple',
+    web_rules: 'file',
+    web_guidance: 'file',
+    web_setup: 'pencil-simple',
+    web_check: 'check',
 };
 
 /** The words of a tool: the card of the call and the question о правах show them. */
@@ -75,6 +81,135 @@ const TOOL_LABEL = {
     copy_path: 'копирование',
     run_command: 'команда',
     run_script: 'скрипт',
+};
+
+/** The cards of the write gate and the back requests, by the id of the call. */
+const writeCards = new Map();
+
+/**
+ * The card of the write gate: the model says it is ready to write, then the server asks
+ * the model for one file in a narrow request, and the result is the new state of the file
+ * (or the unchanged file and the reason when it failed).
+ * @param {object} payload
+ * @returns {HTMLElement}
+ */
+const writeCard = (payload) => {
+    const id = String(payload.callId ?? '');
+    let card = id ? writeCards.get(id) : null;
+    if (!card) {
+        clearEmpty();
+        card = document.createElement('div');
+        card.className = 'agent-write';
+        card.dataset.state = 'ready';
+        const head = document.createElement('div');
+        head.className = 'agent-write-head';
+        const glyph = document.createElement('span');
+        glyph.className = 'agent-write-glyph';
+        glyph.appendChild(icon('write_ready'));
+        const name = document.createElement('span');
+        name.className = 'agent-write-name';
+        name.textContent = 'готовность к записи';
+        const summary = document.createElement('span');
+        summary.className = 'agent-write-summary';
+        head.append(glyph, name, summary);
+        card.appendChild(head);
+        const body = document.createElement('div');
+        body.className = 'agent-write-body';
+        card.appendChild(body);
+        if (id) {
+            writeCards.set(id, card);
+        }
+        dom.log.appendChild(card);
+        scrollDown();
+    }
+    return card;
+};
+
+/** The write gate opened: the purpose, the size of the write and its budget. */
+const writeReady = (payload) => {
+    state.writes = state.writes || { gate: null };
+    const card = writeCard(payload);
+    card.dataset.state = 'ready';
+    const summary = card.querySelector('.agent-write-summary');
+    if (summary) {
+        const parts = [];
+        if (payload.purpose) parts.push(`«${payload.purpose}»`);
+        if (payload.maxOutputTokens) parts.push(`бюджет ${payload.maxOutputTokens} токенов`);
+        else if (payload.outputTokens) parts.push(`~${payload.outputTokens} токенов`);
+        summary.textContent = parts.join(' · ') || 'инструменты записи открыты';
+    }
+    if (payload.purpose) {
+        const purpose = document.createElement('div');
+        purpose.className = 'agent-write-purpose';
+        purpose.textContent = `Назначение записи: ${payload.purpose}`;
+        card.querySelector('.agent-write-body')?.appendChild(purpose);
+    }
+    scrollDown();
+};
+
+/** The back request: the file and what it must contain, and the limit of the answer. */
+const writeRequest = (payload) => {
+    const card = writeCard(payload);
+    card.dataset.state = 'request';
+    const summary = card.querySelector('.agent-write-summary');
+    if (summary) {
+        summary.textContent = `${payload.mode === 'patch' ? 'правка' : 'запись'} ${payload.path}${payload.maxOutputTokens ? ` · до ${payload.maxOutputTokens} токенов` : ''}`;
+    }
+    const body = card.querySelector('.agent-write-body');
+    if (!body) {
+        return;
+    }
+    const line = document.createElement('div');
+    line.className = 'agent-write-path';
+    line.textContent = payload.path;
+    line.title = payload.path;
+    body.appendChild(line);
+    if (payload.prompt) {
+        const prompt = document.createElement('pre');
+        prompt.className = 'agent-write-prompt';
+        prompt.textContent = payload.prompt;
+        body.appendChild(prompt);
+    }
+    scrollDown();
+};
+
+/** The result of the back request: the new state of the file, or the error. */
+const writeResult = (payload) => {
+    const card = writeCard(payload);
+    card.dataset.state = payload.ok ? 'done' : 'failed';
+    const summary = card.querySelector('.agent-write-summary');
+    if (summary) {
+        summary.textContent = payload.ok
+            ? `${payload.path} записан · ${payload.bytes} байт${payload.edits?.length ? ` · правок ${payload.edits.length}` : ''}`
+            : `не записан: ${payload.error || 'ошибка'}`;
+    }
+    const body = card.querySelector('.agent-write-body');
+    if (!body) {
+        return;
+    }
+    body.querySelector('.agent-write-result')?.remove();
+    const result = document.createElement('div');
+    result.className = 'agent-write-result';
+    const status = document.createElement('div');
+    status.className = 'agent-write-status';
+    status.textContent = payload.ok
+        ? `${payload.mode === 'patch' ? 'Правка применена' : 'Файл записан'}: ${payload.path} (${payload.bytes} байт)`
+        : `Файл не записан: ${payload.error || 'ошибка'}`;
+    result.appendChild(status);
+    if (Array.isArray(payload.edits) && payload.edits.length) {
+        const ranges = document.createElement('div');
+        ranges.className = 'agent-write-ranges';
+        ranges.textContent = `Заменены строки: ${payload.edits.map((edit) => `${edit.from}-${edit.to}`).join(', ')}`;
+        result.appendChild(ranges);
+    }
+    if (payload.state) {
+        const pre = document.createElement('pre');
+        pre.className = 'agent-write-state';
+        pre.textContent = String(payload.state);
+        result.appendChild(pre);
+    }
+    body.appendChild(result);
+    scrollDown();
 };
 
 const icon = (name) => {
@@ -1078,6 +1213,21 @@ window.addEventListener('message', (event) => {
         }
         return;
     }
+    if (message_.type === 'write') {
+        if (message_.phase === 'ready') {
+            writeReady(message_);
+            return;
+        }
+        if (message_.phase === 'request') {
+            writeRequest(message_);
+            return;
+        }
+        if (message_.phase === 'result') {
+            writeResult(message_);
+            return;
+        }
+        return;
+    }
     if (message_.type === 'diff') {
         // A file was changed: the short view of the difference is shown at once.
         diffBlock(message_);
@@ -1212,6 +1362,7 @@ const showDialog = (dialog) => {
     dom.log.textContent = '';
     state.tools.clear();
     state.diffs.clear();
+    writeCards.clear();
     state.answer = null;
     state.reasoning = null;
     for (const part of dialog.parts ?? []) {
@@ -1238,6 +1389,18 @@ const showDialog = (dialog) => {
         }
         if (part.kind === 'line') {
             line(part.level, part.text);
+            continue;
+        }
+        if (part.kind === 'write') {
+            const card = writeCard(part);
+            card.dataset.state = part.ok ? 'done' : 'failed';
+            const summary = card.querySelector('.agent-write-summary');
+            if (summary) {
+                summary.textContent = part.ok
+                    ? `${part.path} записан · ${part.bytes} байт${part.edits?.length ? ` · правок ${part.edits.length}` : ''}`
+                    : `не записан: ${part.error || 'ошибка'}`;
+            }
+            writeResult(part);
             continue;
         }
         if (part.kind === 'tool') {
@@ -1290,6 +1453,12 @@ const kindOf = (name) => {
         copy_path: 'write',
         run_command: 'exec',
         run_script: 'exec',
+        write_ready: 'write',
+        ready_write: 'write',
+        web_rules: 'read',
+        web_guidance: 'read',
+        web_setup: 'write',
+        web_check: 'read',
     };
     return table[String(name ?? '')] ?? 'other';
 };

@@ -1494,6 +1494,103 @@ body.agent-body input {
 .agent-change[data-op="delete"] { border-color: color-mix(in srgb, var(--error, #f14c4c) 50%, var(--border)); }
 .agent-change[data-op="edit"] { border-color: color-mix(in srgb, var(--warning, #cca700) 50%, var(--border)); }
 
+/* --- the card of the write gate and the back request ----------------------- */
+
+.agent-write {
+    align-self: stretch;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    background: var(--code-bg, var(--highlight));
+    overflow: hidden;
+    font-size: 0.85em;
+}
+
+.agent-write[data-state="request"] { border-color: color-mix(in srgb, var(--warning, #cca700) 55%, var(--border)); }
+.agent-write[data-state="done"] { border-color: color-mix(in srgb, var(--success, #73c991) 55%, var(--border)); }
+.agent-write[data-state="failed"] { border-color: color-mix(in srgb, var(--error, #f14c4c) 55%, var(--border)); }
+
+.agent-write-head {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.4rem 0.55rem;
+    min-inline-size: 0;
+}
+
+.agent-write-glyph {
+    inline-size: 0.95rem;
+    block-size: 0.95rem;
+    flex: 0 0 auto;
+    opacity: 0.85;
+    color: var(--warning, #cca700);
+}
+
+.agent-write[data-state="done"] .agent-write-glyph { color: var(--success, #73c991); }
+.agent-write[data-state="failed"] .agent-write-glyph { color: var(--error, #f14c4c); }
+
+.agent-write-name {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-inline-size: 0;
+}
+
+.agent-write-summary {
+    margin-inline-start: auto;
+    opacity: 0.65;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-inline-size: 60%;
+    text-align: end;
+}
+
+.agent-write[data-state="failed"] .agent-write-summary { color: var(--error, #f14c4c); opacity: 1; }
+.agent-write[data-state="done"] .agent-write-summary { color: var(--success, #73c991); opacity: 0.9; }
+
+.agent-write-body {
+    padding: 0 0.55rem 0.45rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+}
+
+.agent-write-body:empty { display: none; }
+
+.agent-write-purpose,
+.agent-write-path {
+    opacity: 0.75;
+    overflow-wrap: anywhere;
+}
+
+.agent-write-prompt,
+.agent-write-state {
+    margin: 0;
+    padding: 0.35rem 0.45rem;
+    font-family: "Fira Code", "Consolas", monospace;
+    font-size: 0.92em;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-block-size: 12rem;
+    overflow-y: auto;
+    background: var(--highlight);
+    border: 1px solid var(--border);
+    border-radius: 0.3rem;
+}
+
+.agent-write-result {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    border-block-start: 1px solid var(--border);
+    padding-block-start: 0.35rem;
+}
+
+.agent-write-status { opacity: 0.85; }
+.agent-write-ranges { opacity: 0.7; font-size: 0.92em; }
+
 /* --- the difference of a changed file --------------------------------------- */
 
 /*

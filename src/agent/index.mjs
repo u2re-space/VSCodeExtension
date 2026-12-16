@@ -380,6 +380,22 @@ export async function agent(context) {
                 truncated: message.truncated === true,
             };
         }
+        if (message.type === 'write' && message.phase === 'result') {
+            // The result of the write gate / the back request goes into the memory of the
+            // dialog: the panel shows that the file was written (or why it was not) and
+            // the new state of the file when it came.
+            return {
+                kind: 'write',
+                callId: String(message.callId ?? ''),
+                path: String(message.path ?? ''),
+                ok: message.ok !== false,
+                bytes: Number.isSafeInteger(message.bytes) ? message.bytes : 0,
+                mode: String(message.mode ?? 'whole'),
+                error: typeof message.error === 'string' ? message.error : '',
+                edits: Array.isArray(message.edits) ? message.edits : [],
+                state: typeof message.state === 'string' ? message.state : '',
+            };
+        }
         return null;
     };
 
@@ -796,6 +812,21 @@ export async function agent(context) {
         }
         if (message.type === 'log') {
             trace(`log(${message.level ?? 'info'}): ${String(message.text ?? '').slice(0, 300)}`);
+            return;
+        }
+        if (message.type === 'write') {
+            // The write gate and the back request: the trace keeps the line of every phase
+            // so the channel of the output reads like the log of the work.
+            if (message.phase === 'ready') {
+                trace(`write gate open${message.purpose ? `: ${message.purpose}` : ''}${message.maxOutputTokens ? ` (budget ${message.maxOutputTokens})` : ''}`);
+            } else if (message.phase === 'request') {
+                trace(`back request ${message.mode ?? 'whole'} ${message.path ?? ''}${message.maxOutputTokens ? ` (max ${message.maxOutputTokens} tokens)` : ''}: ${String(message.prompt ?? '').slice(0, 200)}`);
+            } else if (message.phase === 'result') {
+                trace(`write ${message.ok ? 'ok' : 'FAILED'} ${message.path ?? ''} (${message.bytes ?? 0} bytes)${message.error ? ` — ${message.error}` : ''}`);
+                if (message.state) {
+                    trace(`  the state: ${String(message.state).slice(0, 300).replace(/\n/g, ' | ')}`);
+                }
+            }
             return;
         }
         if (message.type === 'diff') {

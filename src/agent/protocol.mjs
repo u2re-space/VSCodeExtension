@@ -661,6 +661,15 @@ export function acceptCompletion(expectedId, message) {
  */
 export function toolKindOf(name) {
     const category = TOOL_CATEGORIES[String(name ?? '')];
+    if (String(name ?? '') === 'write_ready' || String(name ?? '') === 'ready_write') {
+        return 'write';
+    }
+    if (String(name ?? '') === 'web_rules' || String(name ?? '') === 'web_guidance' || String(name ?? '') === 'web_check') {
+        return 'read';
+    }
+    if (String(name ?? '') === 'web_setup') {
+        return 'write';
+    }
     if (category === 'read') {
         return 'read';
     }
@@ -695,6 +704,12 @@ export function toolLabelOf(name) {
         run_command: 'команда',
         run_script: 'скрипт',
         view_image: 'просмотр картинки',
+        write_ready: 'готовность к записи',
+        ready_write: 'готовность к записи',
+        web_rules: 'правила веб-работы',
+        web_guidance: 'гайды веб-платформы',
+        web_setup: 'подготовка веб-проекта',
+        web_check: 'проверка веб-проекта',
     };
     return words[text] ?? text;
 }
@@ -834,6 +849,53 @@ export function panelMessageFromEvent(event) {
     }
     if (event.type === 'image.progress') {
         return { type: 'status', state: 'ready', detail: 'генерирует изображение…' };
+    }
+    if (event.type === 'write.ready') {
+        // The write gate: the model says it is ready to write the files (or one file in a
+        // back request). The panel shows the card of the write.
+        return {
+            type: 'write',
+            phase: 'ready',
+            callId: String(event.callId ?? event.id ?? ''),
+            purpose: typeof event.purpose === 'string' ? event.purpose : '',
+            outputTokens: Number.isSafeInteger(event.outputTokens) ? event.outputTokens : 0,
+            maxOutputTokens: Number.isSafeInteger(event.maxOutputTokens) ? event.maxOutputTokens : 0,
+            path: typeof event.path === 'string' ? event.path : '',
+        };
+    }
+    if (event.type === 'back.request') {
+        return {
+            type: 'write',
+            phase: 'request',
+            callId: String(event.callId ?? event.id ?? ''),
+            path: String(event.path ?? ''),
+            prompt: String(event.prompt ?? ''),
+            purpose: typeof event.purpose === 'string' ? event.purpose : '',
+            mode: String(event.mode ?? 'whole'),
+            from: Number.isSafeInteger(event.from) ? event.from : 0,
+            to: Number.isSafeInteger(event.to) ? event.to : 0,
+            maxOutputTokens: Number.isSafeInteger(event.maxOutputTokens) ? event.maxOutputTokens : 0,
+        };
+    }
+    if (event.type === 'back.result') {
+        const edits = Array.isArray(event.edits)
+            ? event.edits
+                .filter((edit) => edit && Number.isSafeInteger(edit.startLine) && Number.isSafeInteger(edit.endLine))
+                .slice(0, 20)
+                .map((edit) => ({ from: edit.startLine, to: edit.endLine }))
+            : [];
+        return {
+            type: 'write',
+            phase: 'result',
+            callId: String(event.callId ?? event.id ?? ''),
+            path: String(event.path ?? ''),
+            ok: event.ok !== false,
+            bytes: Number.isSafeInteger(event.bytes) ? event.bytes : 0,
+            mode: String(event.mode ?? 'whole'),
+            error: typeof event.error === 'string' ? event.error : '',
+            edits,
+            state: typeof event.state === 'string' ? event.state : '',
+        };
     }
     if (event.type === 'processing.held') {
         const tools = Array.isArray(event.tools) ? event.tools.filter((name) => typeof name === 'string') : [];

@@ -951,6 +951,12 @@ export function createWorkspaceIo(vscode, root) {
          */
         readMemory: new Map(),
         /**
+         * The signature of the places already read in this conversation: key `rel|from|to`
+         * → `size:mtimeMs` of the file at the moment of the read. The second read of the
+         * same place of an unchanged file is answered with a short note, not the text.
+         */
+        readSeen: new Map(),
+        /**
          * The note of a path: 'ram' or 'disk'.
          *
          * @param {string} rel
@@ -1324,7 +1330,7 @@ async function readFileTool(args, io) {
     // **The link is followed, not refused.** A link inside the project is a part of the
     // project — the guard of the paths has already checked where it leads.
     const info = remembered?.content
-        ? { size: remembered.size, isFile: true, isDirectory: false, isSymbolicLink: false }
+        ? { size: remembered.size, mtimeMs: remembered.mtimeMs ?? 0, isFile: true, isDirectory: false, isSymbolicLink: false }
         : await statFollowed(io, abs);
     if (!info) {
         throw new Error(`Файл не найден: ${file}`);
@@ -1338,6 +1344,19 @@ async function readFileTool(args, io) {
     if (info.size > WRITE_LIMIT) {
         throw new Error(`Файл больше лимита ${formatBytes(WRITE_LIMIT)}.`);
     }
+    // **The read memory of the run.** A second read of the same place of an unchanged
+    // file is answered with a short note instead of repeating the text: it is already in
+    // the history of the conversation. A write clears the memory, so the changed file is
+    // read again.
+    const stamp = `${info.size}:${info.mtimeMs ?? 0}`;
+    const from = Math.max(1, Number.isInteger(args.start_line) ? args.start_line : 1);
+    const readKey = `${rel}|${from}|${Number.isInteger(args.end_line) ? args.end_line : ''}`;
+    if (io.readSeen?.get(readKey) === stamp && remembered?.content) {
+        return {
+            output: `Файл ${rel} уже прочитан в этом разговоре и с тех пор не менялся. Его содержимое — выше в истории; читать его второй раз не нужно.`,
+            summary: `уже прочитан ${rel}`,
+        };
+    }
     let buffer = null;
     if (remembered && remembered.size === info.size && remembered.content) {
         buffer = remembered.content;
@@ -1349,6 +1368,7 @@ async function readFileTool(args, io) {
         // The file goes into the memory: the next reading of it is answered from here.
         io.readMemory?.set(rel, {
             size: info.size,
+            mtimeMs: info.mtimeMs ?? 0,
             lines: 0,
             content: buffer,
         });
@@ -1364,7 +1384,6 @@ async function readFileTool(args, io) {
     }
     const lines = text.split(/\r?\n/);
     const total = lines.length;
-    const from = Math.max(1, Number.isInteger(args.start_line) ? args.start_line : 1);
     let to = Math.min(total, Number.isInteger(args.end_line) ? args.end_line : total);
     if (from > total) {
         throw new Error(`start_line ${from} больше числа строк (${total}).`);
@@ -1383,7 +1402,8 @@ async function readFileTool(args, io) {
     const header = `# ${rel} — строки ${from}-${to} из ${total}${truncated ? ' (усечено по размеру; запросите диапазон start_line/end_line)' : ''}`;
     // The file goes into the memory — with its **content**, so the next reading of it is
     // answered from here, without the disk.
-    io.readMemory?.set(rel, { size: info.size, lines: total, content: buffer });
+    io.readMemory?.set(rel, { size: info.size, mtimeMs: info.mtimeMs ?? 0, lines: total, content: buffer });
+    io.readSeen?.set(readKey, stamp);
     return { output: `${header}\n${numbered}`, summary: `${file}: строки ${from}-${to}/${total}` };
 }
 
@@ -1602,6 +1622,7 @@ async function writeFileTool(args, io) {
     const created = !existing;
     // The file changed: the memory of it is stale.
     io.readMemory?.delete(rel);
+    forgetSeen(io, rel);
     // **Что стало.** Модель знает теперь, что в файле, — и правит дальше без чтения.
     return {
         output: `${created ? 'Создан' : 'Перезаписан'} ${rel} (${formatBytes(byteLength(args.content))}).\n\n`
@@ -1655,6 +1676,7 @@ async function replaceInFile(args, io) {
     await io.writeFile(abs, updated);
     // The file changed: the memory of it is stale.
     io.readMemory?.delete(rel);
+    forgetSeen(io, rel);
     // **Что стало.** Кусок — вокруг изменённого места: модель видит правку и её
     // окружение, и правит дальше без чтения.
     return {
@@ -1704,12 +1726,35 @@ async function copyPath(args, io) {
     // A file that was copied is a new file: the panel shows what appeared in it. A tree
     // has no text of its own, and the difference of a tree is not a difference of lines.
     const copied = info.isDirectory ? '' : await readQuiet(io, from.abs);
+    // The destination is a new file of the conversation: it has not been read yet.
+    io.readMemory?.delete(to.rel);
+    forgetSeen(io, to.rel);
     return {
         output: `Скопировано ${from.rel} → ${to.rel}.`,
         summary: `⧉ ${to.rel}`,
         changes: [{ op: 'create', path: to.rel }],
         diff: info.isDirectory ? null : buildPatch({ path: to.rel, op: 'create', before: '', after: copied }),
     };
+}
+
+/**
+ * Forget the read places of one file in the memory of the run: the file changed.
+ *
+ * @param {object} io
+ * @param {string} rel
+ * @returns {void}
+ */
+function forgetSeen(io, rel) {
+    const map = io.readSeen;
+    if (!map || typeof map.delete !== 'function') {
+        return;
+    }
+    const prefix = `${rel}|`;
+    for (const key of map.keys()) {
+        if (key === rel || key.startsWith(prefix)) {
+            map.delete(key);
+        }
+    }
 }
 
 async function deleteFileTool(args, io) {
@@ -1728,6 +1773,7 @@ async function deleteFileTool(args, io) {
     const before = await readQuiet(io, abs);
     await io.deleteFile(abs);
     io.readMemory?.delete(rel);
+    forgetSeen(io, rel);
     return {
         output: `Удалён ${rel}.`,
         summary: `- ${rel}`,

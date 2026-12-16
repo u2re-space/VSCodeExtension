@@ -177,6 +177,37 @@ suite('agent store', () => {
         assert.strictEqual(dialog.parts[3].changes.length, 1);
     });
 
+    test('the write gate result is kept with the dialog, with its edits and state', () => {
+        const dialog = readDialog({
+            id: 'one',
+            title: 'Диалог',
+            at: '',
+            parts: [
+                { kind: 'user', text: 'вопрос' },
+                {
+                    kind: 'write',
+                    callId: 'w1',
+                    path: 'src/a.js',
+                    ok: true,
+                    bytes: 42,
+                    mode: 'patch',
+                    edits: [{ from: 4, to: 4 }, { from: 'bad', to: 1 }],
+                    state: 'state text',
+                    error: 'ignored when ok',
+                },
+                { kind: 'write', callId: 'w2', path: '', ok: true },
+            ],
+        });
+        assert.deepStrictEqual(dialog.parts.map((part) => part.kind), ['user', 'write']);
+        const part = dialog.parts[1];
+        assert.strictEqual(part.path, 'src/a.js');
+        assert.strictEqual(part.ok, true);
+        assert.strictEqual(part.bytes, 42);
+        assert.strictEqual(part.mode, 'patch');
+        assert.deepStrictEqual(part.edits, [{ from: 4, to: 4 }]);
+        assert.strictEqual(part.state, 'state text');
+    });
+
     test('the state of the extension is written whole', async () => {
         const memento = fakeMemento();
         const store = createStore(memento);

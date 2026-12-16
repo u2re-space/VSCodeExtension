@@ -616,6 +616,49 @@ suite('agent protocol', () => {
         // The old names of the monolith of the version 0.2 are still read.
         assert.strictEqual(panelMessageFromEvent({ type: 'tool.exec.done', name: 'write_file', ok: true }).phase, 'done');
     });
+
+    test('maps the write gate and the back request messages', () => {
+        const ready = panelMessageFromEvent({
+            type: 'write.ready', callId: 'w1', purpose: 'the menu', outputTokens: 400, maxOutputTokens: 900,
+        });
+        assert.deepStrictEqual(ready, {
+            type: 'write', phase: 'ready', callId: 'w1', purpose: 'the menu',
+            outputTokens: 400, maxOutputTokens: 900, path: '',
+        });
+        const request = panelMessageFromEvent({
+            type: 'back.request', callId: 'w1', path: 'src/a.js', prompt: 'the button', purpose: 'the menu',
+            mode: 'patch', from: 3, to: 5, maxOutputTokens: 1200,
+        });
+        assert.strictEqual(request.type, 'write');
+        assert.strictEqual(request.phase, 'request');
+        assert.strictEqual(request.path, 'src/a.js');
+        assert.strictEqual(request.prompt, 'the button');
+        assert.strictEqual(request.mode, 'patch');
+        assert.strictEqual(request.from, 3);
+        assert.strictEqual(request.to, 5);
+        assert.strictEqual(request.maxOutputTokens, 1200);
+        const result = panelMessageFromEvent({
+            type: 'back.result', callId: 'w1', path: 'src/a.js', ok: true, bytes: 42, mode: 'patch',
+            edits: [{ startLine: 4, endLine: 4, text: 'const a = 1;' }], state: 'The file as it is now',
+        });
+        assert.strictEqual(result.type, 'write');
+        assert.strictEqual(result.phase, 'result');
+        assert.strictEqual(result.ok, true);
+        assert.strictEqual(result.bytes, 42);
+        assert.deepStrictEqual(result.edits, [{ from: 4, to: 4 }]);
+        assert.match(result.state, /The file as it is now/);
+        const failed = panelMessageFromEvent({
+            type: 'back.result', callId: 'w1', path: 'src/a.js', ok: false, error: 'the disk is read-only',
+        });
+        assert.strictEqual(failed.ok, false);
+        assert.strictEqual(failed.error, 'the disk is read-only');
+        // The same event through the hub frame keeps the run id.
+        const fromHub = panelMessageFromHub({
+            type: 'run.event', runId: 'r1', event: { type: 'write.ready', callId: 'w1', purpose: 'x' },
+        });
+        assert.strictEqual(fromHub.runId, 'r1');
+        assert.strictEqual(fromHub.phase, 'ready');
+    });
 });
 
 class FakeSocket {
@@ -2511,16 +2554,19 @@ suite('agent processing', () => {
             fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
             const io = diskIo(dir);
             io.readMemory = new Map();
+            io.readSeen = new Map();
             io.note = (rel) => (io.readMemory.has(rel) ? 'ram' : 'disk');
             const first = await executeProcessing({ name: 'read_file', args: { path: 'a.txt' } }, io);
             assert.match(String(first?.output ?? ''), /hello/, 'the first reading returns the text');
             // The file is on the disk — and the memory may hold it.
             assert.strictEqual(io.readMemory.has('a.txt'), true, 'the file goes into the memory');
             assert.strictEqual(io.note('a.txt'), 'ram', 'the note of the file is the memory');
-            // The file is gone from the disk: the reading is answered from the memory.
+            // The file is gone from the disk: the reading is answered from the memory — with
+            // a short note that the file is already read and unchanged, not the text again.
             fs.rmSync(path.join(dir, 'a.txt'));
             const second = await executeProcessing({ name: 'read_file', args: { path: 'a.txt' } }, io);
-            assert.match(String(second?.output ?? ''), /hello/, 'the second reading comes from the memory');
+            assert.match(String(second?.output ?? ''), /уже прочитан/, 'the second reading comes from the memory');
+            assert.doesNotMatch(String(second?.output ?? ''), /hello/, 'the text is not repeated, it is above in the history');
             // The writing of the file makes the memory stale.
             fs.writeFileSync(path.join(dir, 'a.txt'), 'bye\n');
             await executeProcessing({
@@ -2529,6 +2575,10 @@ suite('agent processing', () => {
             }, io);
             const third = await executeProcessing({ name: 'read_file', args: { path: 'a.txt' } }, io);
             assert.match(String(third?.output ?? ''), /bye/, 'the reading after the writing returns the new text');
+            // And the second read after the write is answered with the note again.
+            const fourth = await executeProcessing({ name: 'read_file', args: { path: 'a.txt' } }, io);
+            assert.match(String(fourth?.output ?? ''), /уже прочитан/);
+            assert.doesNotMatch(String(fourth?.output ?? ''), /bye/);
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }
