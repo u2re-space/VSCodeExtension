@@ -15,7 +15,7 @@ import { agentHome, homeDirectories, loadFirstServeRecord, pidAlive, resolveEndp
 import { killTree, killTreeByPid } from '../fs/killtree.ts';
 import { AgentViewProvider } from './panel.mjs';
 import { budgetOfTurns, launchOutcome, readAgentSettings, serverCommands, shouldKillSpawnedPid, shouldReconnectAgent, spawnArgs, spawnEnv } from './settings.mjs';
-import { TOOL_CATEGORIES } from './protocol.mjs';
+import { TOOL_CATEGORIES, normalizePlan } from './protocol.mjs';
 
 /**
  * The category of a tool of the editor.
@@ -364,6 +364,12 @@ export async function agent(context) {
             const text = String(message.text ?? '').trim();
             return text ? { kind: 'reasoning', text: text.slice(0, 8000) } : null;
         }
+        if (message.type === 'plan' && message.plan && typeof message.plan === 'object') {
+            // The plan and the progress of the run: the last plan goes into the memory of
+            // the dialog, so the dialog of the past shows what the run was doing.
+            const plan = normalizePlan(message.plan);
+            return plan ? { kind: 'plan', plan } : null;
+        }
         if (message.type === 'diff' && typeof message.path === 'string') {
             // The short view of the difference goes into the memory of the dialog: the
             // whole patch may be large, and the state of the extension is not a warehouse.
@@ -433,7 +439,14 @@ export async function agent(context) {
             if (!dialog) {
                 beginDialog('');
             }
-            dialog.parts.push(part);
+            // The plan of the run is kept once: every new snapshot replaces the plan part
+            // in the dialog instead of growing the memory with a copy per step.
+            const last = dialog.parts[dialog.parts.length - 1];
+            if (part.kind === 'plan' && last?.kind === 'plan') {
+                dialog.parts[dialog.parts.length - 1] = part;
+            } else {
+                dialog.parts.push(part);
+            }
             // The answer of the agent is the end of the dialog.
             if (part.kind === 'agent') {
                 void endDialog();
@@ -845,8 +858,25 @@ export async function agent(context) {
         if (message.type === 'status') {
             trace(`status ${message.state ?? ''}: ${String(message.detail ?? '')}`);
         }
+        if (message.type === 'reasoning') {
+            // The thinking streams: the output channel keeps the pieces, so the reasoning
+            // of the run is visible in the log of the editor too.
+            const piece = String(message.text ?? '');
+            if (piece) {
+                trace(`  thinking: ${piece.replace(/\n/g, ' | ')}`);
+            }
+        }
         if (message.type === 'reasoningDone') {
-            trace(`the thinking: ${String(message.text ?? '').slice(0, 300).replace(/\n/g, ' | ')}`);
+            trace(`the thinking: ${String(message.text ?? '').slice(0, 8000).replace(/\n/g, ' | ')}`);
+        }
+        if (message.type === 'plan' && message.plan) {
+            // The plan and the progress: the output channel reads like the plan of the work.
+            const plan = message.plan;
+            trace(`plan (${plan.order === 'graph' ? 'dependencies' : 'sequential'})${plan.explanation ? `: ${plan.explanation}` : ''}`);
+            for (const step of Array.isArray(plan.steps) ? plan.steps : []) {
+                const mark = step.id === plan.activeId ? '>' : (step.status === 'done' ? 'x' : (step.status === 'failed' ? '!' : ' '));
+                trace(`  [${mark}] ${step.id}: ${step.title} (${step.status})${step.note ? ` — ${step.note}` : ''}`);
+            }
         }
     };
 

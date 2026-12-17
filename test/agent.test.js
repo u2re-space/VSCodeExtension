@@ -18,6 +18,7 @@ import { modelNames, modelOptions, readModelCatalog } from '../src/agent/models.
 import { __agentTest } from '../src/agent/endpoint.mjs';
 import { createWorkspaceIo, defaultShell, executeProcessing, historyLine, historyPreamble, toolNames } from '../src/agent/processing.mjs';
 import { __agentTest as protocolTest } from '../src/agent/protocol.mjs';
+import { readDialog } from '../src/agent/store.mjs';
 import { budgetOfTurns, launchOutcome, readAgentSettings, serverCommands, shouldKillSpawnedPid, shouldReconnectAgent, spawnArgs, spawnEnv } from '../src/agent/settings.mjs';
 
 const {
@@ -593,6 +594,52 @@ suite('agent protocol', () => {
         const ended = panelMessageFromHub({ type: 'run.ended', runId: 'r1', status: 'completed', exitCode: 0 });
         assert.strictEqual(ended.status, 'ended');
         assert.strictEqual(ended.exitCode, 0);
+    });
+
+    test('maps the plan and the progress of a run, and cleans the plan', () => {
+        // The plan event of the server: the steps, their statuses, the active step.
+        const message = panelMessageFromEvent({
+            type: 'plan.updated',
+            plan: {
+                order: 'graph',
+                activeId: 'b',
+                explanation: 'the second step is ready',
+                steps: [
+                    { id: 'a', title: 'Read the project', status: 'done', note: 'read' },
+                    { id: 'b', title: 'Write the module', status: 'in_progress' },
+                    { id: 'c', title: '   ', status: 'done' },
+                ],
+            },
+        });
+        assert.strictEqual(message.type, 'plan');
+        assert.strictEqual(message.plan.order, 'graph');
+        assert.strictEqual(message.plan.activeId, 'b');
+        assert.strictEqual(message.plan.steps.length, 2);
+        assert.strictEqual(message.plan.steps[0].status, 'done');
+        assert.strictEqual(message.plan.steps[1].status, 'in_progress');
+        // A plan without steps is nothing, and an unknown status becomes pending.
+        assert.strictEqual(panelMessageFromEvent({ type: 'plan.updated', plan: { steps: [] } }), null);
+        const cleaned = panelMessageFromEvent({
+            type: 'plan.updated',
+            plan: { steps: [{ id: 'x', title: 'Step', status: 'weird' }] },
+        });
+        assert.strictEqual(cleaned.plan.steps[0].status, 'pending');
+        assert.strictEqual(cleaned.plan.order, 'sequential');
+        // The tool of the plan is read-only and has its own words.
+        assert.strictEqual(protocolTest.toolKindOf('update_plan'), 'read');
+        assert.strictEqual(protocolTest.toolLabelOf('update_plan'), 'план и прогресс');
+        // The dialog memory keeps the plan part, bounded.
+        const dialog = readDialog({
+            id: 'd1', title: 'План', at: '',
+            parts: [
+                { kind: 'user', text: 'сделай' },
+                { kind: 'plan', plan: { order: 'sequential', activeId: 'a', steps: [{ id: 'a', title: 'Шаг', status: 'in_progress', note: 'идёт' }] } },
+                { kind: 'plan', plan: { steps: [] } },
+            ],
+        });
+        assert.deepStrictEqual(dialog.parts.map((part) => part.kind), ['user', 'plan']);
+        assert.strictEqual(dialog.parts[1].plan.steps[0].title, 'Шаг');
+        assert.strictEqual(dialog.parts[1].plan.steps[0].status, 'in_progress');
     });
 
     test('maps the life of a tool call to a card', () => {

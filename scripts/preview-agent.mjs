@@ -146,6 +146,24 @@ const DIFF_FULL = [
 const RUN = [
     { type: 'status', state: 'ready', detail: 'ws://127.0.0.1:8765' },
     { type: 'user', text: 'Почини тесты в пакете u2ai-server и объясни, что было не так.' },
+    {
+        type: 'plan',
+        plan: {
+            order: 'graph',
+            activeId: 'verify',
+            explanation: 'сначала правка, проверка идёт после неё',
+            steps: [
+                { id: 'read', title: 'Найти причину в протоколе', status: 'done', note: 'tools.register' },
+                { id: 'fix', title: 'Починить обработку кадров', status: 'done', note: 'protocol.mjs' },
+                { id: 'verify', title: 'Прогнать тесты и проверить панель', status: 'in_progress' },
+                { id: 'report', title: 'Отчёт о работе', status: 'pending' },
+            ],
+        },
+    },
+    { type: 'reasoning', phase: 'start', text: '' },
+    { type: 'reasoning', phase: 'delta', text: 'Сначала смотрю, что отвечает сервер на `tools.register`.\n\n' },
+    { type: 'reasoning', phase: 'delta', text: '- кадр приходит с именем `tools.register`;\n- клиент шлёт имя в `hello` не так, как ждёт 0.3.0.' },
+    { type: 'reasoningDone', text: 'Сначала смотрю, что отвечает сервер на `tools.register`.\n\n- кадр приходит с именем `tools.register`;\n- клиент шлёт имя в `hello` не так, как ждёт 0.3.0.' },
     { type: 'tool', phase: 'start', callId: 'c1', name: 'search_files', kind: 'read', label: 'поиск' },
     {
         type: 'tool',

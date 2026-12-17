@@ -1301,6 +1301,106 @@ body.agent-body input {
     text-align: start;
 }
 
+/* --- the plan and the progress ----------------------------------------------- */
+
+.agent-plan {
+    align-self: stretch;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    background: color-mix(in srgb, var(--highlight) 35%, transparent);
+    overflow: hidden;
+    font-size: 0.88em;
+}
+
+.agent-plan[data-state="done"] { border-color: color-mix(in srgb, var(--success, #73c991) 55%, var(--border)); }
+.agent-plan[data-state="failed"] { border-color: color-mix(in srgb, var(--error, #f14c4c) 55%, var(--border)); }
+
+.agent-plan-head {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.4rem 0.55rem;
+    min-inline-size: 0;
+}
+
+.agent-plan-glyph {
+    inline-size: 0.95rem;
+    block-size: 0.95rem;
+    flex: 0 0 auto;
+    opacity: 0.85;
+}
+
+.agent-plan-name {
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.agent-plan-summary {
+    margin-inline-start: auto;
+    opacity: 0.65;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-inline-size: 60%;
+    text-align: end;
+}
+
+.agent-plan-body {
+    padding: 0.1rem 0.55rem 0.5rem;
+    border-block-start: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.agent-plan-steps {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.agent-plan-step {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem;
+    opacity: 0.78;
+}
+
+.agent-plan-step[data-active="true"] { opacity: 1; font-weight: 600; }
+.agent-plan-step[data-status="done"] { opacity: 0.62; }
+.agent-plan-step[data-status="done"] .agent-plan-step-title { text-decoration: line-through; }
+.agent-plan-step[data-status="failed"] { color: var(--error, #f14c4c); opacity: 1; }
+.agent-plan-step[data-status="skipped"] { opacity: 0.5; }
+
+.agent-plan-mark {
+    inline-size: 1em;
+    text-align: center;
+    flex: 0 0 auto;
+    opacity: 0.8;
+}
+
+.agent-plan-step[data-status="done"] .agent-plan-mark { color: var(--success, #73c991); opacity: 1; }
+.agent-plan-step[data-status="failed"] .agent-plan-mark { color: var(--error, #f14c4c); opacity: 1; }
+.agent-plan-step[data-active="true"] .agent-plan-mark { color: var(--warning, #cca700); opacity: 1; }
+
+.agent-plan-step-note {
+    inline-size: 100%;
+    padding-inline-start: 1.35em;
+    font-weight: 400;
+    opacity: 0.65;
+    overflow-wrap: anywhere;
+}
+
+.agent-plan-explanation {
+    opacity: 0.7;
+    font-style: italic;
+    overflow-wrap: anywhere;
+}
+
 /* A line of the log: a warning, an error, the usage of the tokens. */
 .agent-line {
     font-size: 0.82em;

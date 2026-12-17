@@ -664,6 +664,9 @@ export function toolKindOf(name) {
     if (String(name ?? '') === 'write_ready' || String(name ?? '') === 'ready_write') {
         return 'write';
     }
+    if (String(name ?? '') === 'update_plan') {
+        return 'read';
+    }
     if (String(name ?? '') === 'web_rules' || String(name ?? '') === 'web_guidance' || String(name ?? '') === 'web_check') {
         return 'read';
     }
@@ -706,12 +709,57 @@ export function toolLabelOf(name) {
         view_image: 'просмотр картинки',
         write_ready: 'готовность к записи',
         ready_write: 'готовность к записи',
+        update_plan: 'план и прогресс',
         web_rules: 'правила веб-работы',
         web_guidance: 'гайды веб-платформы',
         web_setup: 'подготовка веб-проекта',
         web_check: 'проверка веб-проекта',
     };
     return words[text] ?? text;
+}
+
+/**
+ * The plan of a run, cleaned for the panel.
+ *
+ * The plan comes from the model through the server, so it is not trusted: the statuses
+ * are a closed list, the strings are bounded, and a plan without steps is nothing.
+ *
+ * @param {unknown} plan
+ * @returns {{ order: string, activeId: string, explanation: string, steps: Array<{ id: string, title: string, status: string, note: string }> }|null}
+ */
+export function normalizePlan(plan) {
+    if (!plan || typeof plan !== 'object' || Array.isArray(plan)) {
+        return null;
+    }
+    const source = plan;
+    const steps = [];
+    for (const step of Array.isArray(source.steps) ? source.steps.slice(0, 60) : []) {
+        if (!step || typeof step !== 'object') {
+            continue;
+        }
+        const title = String(step.title ?? '').trim().slice(0, 400);
+        if (!title) {
+            continue;
+        }
+        const raw = String(step.status ?? '').trim();
+        const status = ['pending', 'in_progress', 'done', 'failed', 'skipped'].includes(raw) ? raw : 'pending';
+        steps.push({
+            id: String(step.id ?? '').trim().slice(0, 60),
+            title,
+            status,
+            note: String(step.note ?? '').trim().slice(0, 400),
+        });
+    }
+    if (!steps.length) {
+        return null;
+    }
+    return {
+        order: source.order === 'graph' ? 'graph' : 'sequential',
+        activeId: typeof source.activeId === 'string' ? source.activeId : '',
+        explanation: String(source.explanation ?? '').trim().slice(0, 800),
+        turnLimit: Number.isSafeInteger(source.turnLimit) ? source.turnLimit : 0,
+        steps,
+    };
 }
 
 /**
@@ -897,6 +945,12 @@ export function panelMessageFromEvent(event) {
             state: typeof event.state === 'string' ? event.state : '',
         };
     }
+    if (event.type === 'plan.updated') {
+        // The plan and the progress of the run: the panel shows the steps and their
+        // statuses; every new call replaces the shown plan.
+        const plan = normalizePlan(event.plan ?? null);
+        return plan ? { type: 'plan', plan } : null;
+    }
     if (event.type === 'processing.held') {
         const tools = Array.isArray(event.tools) ? event.tools.filter((name) => typeof name === 'string') : [];
         const text = tools.length ? `редактор выполняет: ${tools.join(', ')}` : 'инструменты выполняет агент';
@@ -992,5 +1046,6 @@ export const __agentTest = {
     panelMessageFromHub,
     toolKindOf,
     toolLabelOf,
+    normalizePlan,
     RADII,
 };

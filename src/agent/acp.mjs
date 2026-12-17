@@ -367,25 +367,30 @@ export function createAcpClient({
             }
             return;
         }
-        if (kind === 'plan') {
+        if (kind === 'plan' || kind === 'plan_update') {
             const entries = Array.isArray(update.entries) ? update.entries : [];
-            const text = entries
-                .map((entry) => `- ${entry.content ?? entry.title ?? ''}`.trim())
-                .filter(Boolean)
-                .join('\n');
-            if (text) {
-                onMessage?.({ type: 'log', level: 'info', text: `План:\n${text}` });
-            }
-            return;
-        }
-        if (kind === 'plan_update') {
-            const entries = Array.isArray(update.entries) ? update.entries : [];
-            const text = entries
-                .map((entry) => `- ${entry.content ?? entry.title ?? ''}`.trim())
-                .filter(Boolean)
-                .join('\n');
-            if (text) {
-                onMessage?.({ type: 'log', level: 'info', text: `План:\n${text}` });
+            const steps = entries
+                .map((entry, index) => {
+                    const status = String(entry?.status ?? 'pending');
+                    return {
+                        id: String(entry?.id ?? `step-${index + 1}`),
+                        title: String(entry?.content ?? entry?.title ?? '').trim(),
+                        status: status === 'completed' ? 'done' : (status === 'failed' ? 'failed' : (status === 'in_progress' ? 'in_progress' : 'pending')),
+                        note: '',
+                    };
+                })
+                .filter((step) => step.title);
+            if (steps.length) {
+                const active = steps.find((step) => step.status === 'in_progress') ?? null;
+                onMessage?.({
+                    type: 'plan',
+                    plan: {
+                        order: 'sequential',
+                        activeId: active?.id ?? '',
+                        explanation: '',
+                        steps,
+                    },
+                });
             }
             return;
         }

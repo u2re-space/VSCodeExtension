@@ -42,6 +42,8 @@ const state = {
     answer: null,
     /** The thinking of the model of the turn: the block, its body and the raw text. */
     reasoning: null,
+    /** The plan and the progress of the run: the block of the plan, updated in place. */
+    plan: null,
     /** The attachments of the question: the files the user attached. */
     attachments: [],
     /** The models of the house: the agent and the completion. */
@@ -67,6 +69,7 @@ const TOOL_GLYPH = {
     web_guidance: 'file',
     web_setup: 'pencil-simple',
     web_check: 'check',
+    update_plan: 'list-bullets',
 };
 
 /** The words of a tool: the card of the call and the question о правах show them. */
@@ -81,6 +84,7 @@ const TOOL_LABEL = {
     copy_path: 'копирование',
     run_command: 'команда',
     run_script: 'скрипт',
+    update_plan: 'план и прогресс',
 };
 
 /** The cards of the write gate and the back requests, by the id of the call. */
@@ -433,6 +437,91 @@ const reasoningDone = (text) => {
     state.reasoning.body.innerHTML = renderMarkdown(state.reasoning.raw);
     state.reasoning.done = true;
     state.reasoning = null;
+    scrollDown();
+};
+
+/**
+ * The plan and the progress of the run.
+ *
+ * The plan comes as a snapshot: the steps, their statuses, the active step and the note
+ * of the model. A later snapshot replaces the content of the same block — a corrected or
+ * a new plan is shown in place, so the dialog does not grow with every step.
+ *
+ * @param {object} plan
+ * @returns {void}
+ */
+const planCard = (plan) => {
+    if (!plan || !Array.isArray(plan.steps) || !plan.steps.length) {
+        return;
+    }
+    clearEmpty();
+    if (!state.plan || !state.plan.box || !state.plan.box.isConnected) {
+        const box = document.createElement('div');
+        box.className = 'agent-plan';
+        const head = document.createElement('div');
+        head.className = 'agent-plan-head';
+        const glyph = document.createElement('span');
+        glyph.className = 'agent-plan-glyph';
+        glyph.appendChild(icon('update_plan'));
+        const name = document.createElement('span');
+        name.className = 'agent-plan-name';
+        name.textContent = 'План работы';
+        const summary = document.createElement('span');
+        summary.className = 'agent-plan-summary';
+        head.append(glyph, name, summary);
+        const body = document.createElement('div');
+        body.className = 'agent-plan-body';
+        box.append(head, body);
+        dom.log.appendChild(box);
+        state.plan = { box, body, summary };
+    }
+    const { box, body, summary } = state.plan;
+    const steps = plan.steps;
+    const done = steps.filter((step) => step.status === 'done').length;
+    const failed = steps.filter((step) => step.status === 'failed').length;
+    const skipped = steps.filter((step) => step.status === 'skipped').length;
+    const active = steps.find((step) => step.id === plan.activeId)
+        ?? steps.find((step) => step.status === 'in_progress')
+        ?? null;
+    const finished = steps.every((step) => step.status !== 'pending' && step.status !== 'in_progress');
+    box.dataset.state = finished ? (failed ? 'failed' : 'done') : 'active';
+    summary.textContent = `${done + failed + skipped}/${steps.length}${active ? ` · сейчас: ${active.title}` : finished ? ' · готово' : ''}`;
+
+    body.textContent = '';
+    const list = document.createElement('ol');
+    list.className = 'agent-plan-steps';
+    for (const step of steps) {
+        const item = document.createElement('li');
+        item.className = 'agent-plan-step';
+        item.dataset.status = step.status;
+        if (active && step.id === active.id) {
+            item.dataset.active = 'true';
+        }
+        const mark = document.createElement('span');
+        mark.className = 'agent-plan-mark';
+        mark.textContent = step.status === 'done' ? '✓'
+            : step.status === 'failed' ? '✗'
+                : step.status === 'skipped' ? '–'
+                    : step.status === 'in_progress' ? '▸' : '○';
+        const title = document.createElement('span');
+        title.className = 'agent-plan-step-title';
+        title.textContent = step.title;
+        item.append(mark, title);
+        if (step.note) {
+            const note = document.createElement('span');
+            note.className = 'agent-plan-step-note';
+            note.textContent = step.note;
+            item.appendChild(note);
+        }
+        list.appendChild(item);
+    }
+    body.appendChild(list);
+    if (plan.explanation) {
+        const note = document.createElement('div');
+        note.className = 'agent-plan-explanation';
+        note.textContent = `Корректировка: ${plan.explanation}`;
+        body.appendChild(note);
+    }
     scrollDown();
 };
 
@@ -995,6 +1084,8 @@ dom.composer.addEventListener('submit', (event) => {
     dom.prompt.value = '';
     dom.prompt.style.height = 'auto';
     state.attachments = [];
+    // The plan of the previous run is over: the next plan opens its own card.
+    state.plan = null;
     renderAttachments();
     setRunning(true);
 });
@@ -1194,6 +1285,11 @@ window.addEventListener('message', (event) => {
         reasoningDone(message_.text);
         return;
     }
+    if (message_.type === 'plan') {
+        // The plan and the progress of the run: the block is replaced in place.
+        planCard(message_.plan);
+        return;
+    }
     if (message_.type === 'user') {
         message('user', String(message_.text ?? ''));
         return;
@@ -1365,9 +1461,14 @@ const showDialog = (dialog) => {
     writeCards.clear();
     state.answer = null;
     state.reasoning = null;
+    state.plan = null;
     for (const part of dialog.parts ?? []) {
         if (part.kind === 'user') {
             message('user', part.text);
+            continue;
+        }
+        if (part.kind === 'plan') {
+            planCard(part.plan);
             continue;
         }
         if (part.kind === 'reasoning') {
@@ -1459,6 +1560,7 @@ const kindOf = (name) => {
         web_guidance: 'read',
         web_setup: 'write',
         web_check: 'read',
+        update_plan: 'read',
     };
     return table[String(name ?? '')] ?? 'other';
 };

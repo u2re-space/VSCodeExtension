@@ -170,6 +170,42 @@ function readPart(value) {
         const thought = typeof value.text === 'string' ? value.text.slice(0, 8000) : '';
         return thought ? { kind, text: thought } : null;
     }
+    if (kind === 'plan') {
+        // The plan and the progress of the run: the steps and their statuses, bounded.
+        const source = value.plan && typeof value.plan === 'object' ? value.plan : null;
+        if (!source) {
+            return null;
+        }
+        const steps = [];
+        for (const step of Array.isArray(source.steps) ? source.steps.slice(0, 40) : []) {
+            if (!step || typeof step !== 'object') {
+                continue;
+            }
+            const title = typeof step.title === 'string' ? step.title.slice(0, 400) : '';
+            if (!title) {
+                continue;
+            }
+            const status = ['pending', 'in_progress', 'done', 'failed', 'skipped'].includes(step.status) ? step.status : 'pending';
+            steps.push({
+                id: typeof step.id === 'string' ? step.id.slice(0, 60) : '',
+                title,
+                status,
+                note: typeof step.note === 'string' ? step.note.slice(0, 400) : '',
+            });
+        }
+        if (!steps.length) {
+            return null;
+        }
+        return {
+            kind: 'plan',
+            plan: {
+                order: source.order === 'graph' ? 'graph' : 'sequential',
+                activeId: typeof source.activeId === 'string' ? source.activeId.slice(0, 60) : '',
+                explanation: typeof source.explanation === 'string' ? source.explanation.slice(0, 800) : '',
+                steps,
+            },
+        };
+    }
     if (kind === 'line') {
         const level = typeof value.level === 'string' ? value.level : 'info';
         return text ? { kind, level, text } : null;
