@@ -533,16 +533,19 @@ export function submissionFrame({ command, prompt, cwd, approve, phase, model, m
         return { error: 'pending' };
     }
     const running = phase !== null && typeof phase === 'object';
-    if (command === 'chat' && running && phase.command === 'chat' && phase.runId) {
-        return { frames: [{ type: 'input', runId: phase.runId, text: prompt }] };
+    if (running && phase.runId) {
+        const input = { type: 'input', runId: phase.runId, text: prompt };
+        const list = Array.isArray(attachments) ? attachments : [];
+        const pictures = list.filter((item) => item?.kind === 'image');
+        const files = list.filter((item) => item?.kind !== 'image');
+        if (pictures.length) {input.images = pictures.map(({ name, mime, data }) => ({ name, mime, data }));}
+        if (files.length) {input.files = files.map(({ name, mime, data }) => ({ name, mime, data }));}
+        return { frames: [input] };
     }
     if (typeof cwd !== 'string' || cwd.trim() === '') {
         return { error: 'no-workspace' };
     }
     const start = startFrame({ command, prompt, cwd, approve, model, maxTurns, attachments, effort, summary, continue: continues });
-    if (running && phase.runId) {
-        return { frames: [{ type: 'cancel', runId: phase.runId }, start] };
-    }
     return { frames: [start] };
 }
 

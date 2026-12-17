@@ -338,7 +338,7 @@ suite('agent protocol', () => {
         assert.strictEqual(nextDelay(30000), 30000);
     });
 
-    test('builds start and cancels a run that is still going', () => {
+    test('builds start and steers a run that is still going', () => {
         const idle = submissionFrame({ command: 'run', prompt: 'fix', cwd: 'C:\\work', approve: 'ask', phase: 'idle' });
         assert.deepStrictEqual(idle.frames, [
             { type: 'start', command: 'run', prompt: 'fix', cwd: 'C:\\work', approve: 'ask', processing: PROCESSABLE.slice() },
@@ -346,9 +346,7 @@ suite('agent protocol', () => {
         const busy = submissionFrame({
             command: 'ask', prompt: 'why', cwd: 'C:\\work', approve: 'read', phase: { runId: 'r1', command: 'run' },
         });
-        assert.strictEqual(busy.frames[0].type, 'cancel');
-        assert.strictEqual(busy.frames[0].runId, 'r1');
-        assert.strictEqual(busy.frames[1].command, 'ask');
+        assert.deepStrictEqual(busy.frames, [{ type: 'input', runId: 'r1', text: 'why' }]);
         const image = submissionFrame({ command: 'image', prompt: 'icon', cwd: 'C:\\work', approve: 'ask', phase: 'idle' });
         assert.strictEqual(image.frames[0].command, 'image');
     });
@@ -372,6 +370,10 @@ suite('agent protocol', () => {
         });
         assert.deepStrictEqual(attached.frames[0].images, [{ name: 'pixel.png', mime: 'image/png', data: 'AAAA' }]);
         assert.deepStrictEqual(attached.frames[0].files, [{ name: 'notes.md', mime: 'text/plain', data: 'AAAA' }]);
+        const steering = submissionFrame({ command: 'run', prompt: 'look', phase: { runId: 'r1', command: 'run' }, attachments: [
+            { name: 'pixel.png', mime: 'image/png', kind: 'image', data: 'AAAA' },
+        ] });
+        assert.deepStrictEqual(steering.frames, [{ type: 'input', runId: 'r1', text: 'look', images: [{ name: 'pixel.png', mime: 'image/png', data: 'AAAA' }] }]);
         // No attachments: the fields are not there at all.
         const bare = submissionFrame({ command: 'run', prompt: 'fix', cwd: 'C:\\work', approve: 'ask', phase: 'idle' });
         assert.strictEqual(bare.frames[0].images, undefined);
@@ -768,7 +770,7 @@ suite('agent bus', () => {
         assert.strictEqual(pending.error, 'pending');
         FakeSocket.latest.receive({ type: 'run.started', run: { id: 'r1', command: 'run', status: 'running' } });
         const follow = bus.submit({ command: 'chat', prompt: 'hi', cwd: 'C:\\work', approve: 'ask' });
-        assert.strictEqual(follow.frames[0].type, 'cancel');
+        assert.strictEqual(follow.frames[0].type, 'input');
         bus.close();
     });
 
