@@ -734,6 +734,17 @@ class FakeSocket {
 }
 
 suite('agent bus', () => {
+    test('the default reconnect timer does not retry in a microtask', async () => {
+        const bus = createBus({ WebSocketImpl: FakeSocket });
+        bus.connect({ url: 'ws://127.0.0.1:8765', token: 'tok' });
+        const first = FakeSocket.latest;
+        first.open();
+        first.close(1006);
+        await Promise.resolve();
+        assert.strictEqual(FakeSocket.latest, first);
+        bus.close();
+    });
+
     test('says hello and starts a run', () => {
         const messages = [];
         const statuses = [];

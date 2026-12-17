@@ -14,9 +14,7 @@ import {
     clientToolsFor,
 } from './protocol.mjs';
 
-export function createBus({ WebSocketImpl, schedule = (cb)=>{
-    return queueMicrotask?.(cb);
-}, clearSchedule = clearTimeout, onMessage, onStatus, onToolRequest = null, onApproval = null, onRunEnded = null, shell = '' }) {
+export function createBus({ WebSocketImpl, schedule = setTimeout, clearSchedule = clearTimeout, onMessage, onStatus, onToolRequest = null, onApproval = null, onRunEnded = null, shell = '' }) {
     let socket = null;
     let endpoint = null;
     let generation = 0;
@@ -24,6 +22,8 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
     let stopped = false;
     let delay = 0;
     let timer = null;
+    let heartbeat = null;
+    let heartbeatDeadline = null;
     let phase = 'idle';
     let hubReady = false;
     let pending = null;
@@ -60,6 +60,30 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
     const runDirs = new Map();
     const inflight = new Set();
     const claimed = new Set();
+
+    const clearHeartbeat = () => {
+        clearTimeout(heartbeat);
+        clearTimeout(heartbeatDeadline);
+        heartbeat = null;
+        heartbeatDeadline = null;
+    };
+
+    const startHeartbeat = (ws, gen) => {
+        clearHeartbeat();
+        const tick = () => {
+            if (gen !== generation || socket !== ws || !hubReady) {return;}
+            send({ type: 'ping', id: 'vext-heartbeat' });
+            heartbeatDeadline = setTimeout(() => {
+                if (gen !== generation || socket !== ws) {return;}
+                ws.onclose?.({ code: 1006 });
+                generation += 1;
+                try { ws.close(); } catch { /* the socket is already gone */ }
+            }, 15000);
+            heartbeatDeadline?.unref?.();
+        };
+        heartbeat = setTimeout(tick, 30000);
+        heartbeat?.unref?.();
+    };
 
     const abortInflight = (runId) => {
         for (const controller of inflight) {
@@ -336,6 +360,7 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
             if (frame.type === 'ready') {
                 delay = 0;
                 hubReady = true;
+                startHeartbeat(ws, gen);
                 // The server answers with the version of the protocol it speaks: the
                 // panel shows it, so the user knows which server he talks to.
                 protocol = typeof frame.protocol === 'string' ? frame.protocol : protocol;
@@ -378,6 +403,10 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
                     dropped = false;
                 }
                 flushPending();
+            }
+            if (frame.type === 'pong' && frame.id === 'vext-heartbeat') {
+                startHeartbeat(ws, gen);
+                return;
             }
             if (frame.type === 'error' && frame.code === 'unauthorized') {
                 unauthorized = true;
@@ -451,6 +480,7 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
                 return;
             }
             hubReady = false;
+            clearHeartbeat();
             socket = null;
             clearStartingPhase();
             abortInflight();
@@ -471,8 +501,16 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
          */
         socketDropped() {
             const current = socket;
+            if (!current) {
+                return;
+            }
+            generation += 1;
             socket = null;
             hubReady = false;
+            clearHeartbeat();
+            clearStartingPhase();
+            abortInflight();
+            failPending();
             // The connection is gone: the bus must notice it and open a new one. The
             // `onclose` of the socket may never come — a socket that died in the
             // network says nothing — so the bus is told here.
@@ -493,6 +531,7 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
             claimed.clear();
             submitted = null;
             hubReady = false;
+            clearHeartbeat();
             stopped = false;
             unauthorized = false;
             delay = 0;
@@ -516,6 +555,7 @@ export function createBus({ WebSocketImpl, schedule = (cb)=>{
             claimed.clear();
             submitted = null;
             hubReady = false;
+            clearHeartbeat();
             stopped = true;
             generation += 1;
             if (timer) {
