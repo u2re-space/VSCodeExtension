@@ -33,7 +33,8 @@ export class AgentViewProvider {
         webview.html = agentHtml({ cssHref, scriptHref, nonce, cspSource: webview.cspSource, theme });
         this._session.attach(webview);
         const disposable = webview.onDidReceiveMessage((message) => {
-            this._session.onWebview(message);
+            void Promise.try(() => this._session.onWebview(message))
+                .catch((error) => console.error(error));
         });
         webviewView.onDidDispose(() => {
             disposable.dispose();

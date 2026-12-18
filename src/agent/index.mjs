@@ -698,7 +698,7 @@ export async function agent(context) {
             if (message.state === 'ready' && endpoint) {
                 post({ type: 'status', state: 'ready', detail: endpoint.url });
                 if (settingsOf().completionEnabled) {
-                    void ensureComplete();
+                    void ensureComplete().catch(() => {});
                 }
             }
         },
@@ -1665,15 +1665,15 @@ export async function agent(context) {
         completeUrl = '';
         const launch = settingsOf().launch;
         if (views.size > 0 || launch) {
-            void ensureTransport();
+            void ensureTransport().catch(() => {});
         }
     }));
     if (settingsOf().launch) {
         void ensureServer(true).then(() => {
             if (settingsOf().completionEnabled) {
-                void ensureComplete();
+                void ensureComplete().catch(() => {});
             }
-        });
+        }).catch(() => {});
     }
     context.subscriptions.push({
         dispose: () => {
