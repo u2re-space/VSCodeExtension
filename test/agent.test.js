@@ -693,6 +693,16 @@ suite('agent protocol', () => {
         assert.strictEqual(request.from, 3);
         assert.strictEqual(request.to, 5);
         assert.strictEqual(request.maxOutputTokens, 1200);
+        assert.strictEqual(request.model, '');
+        assert.strictEqual(request.escalated, false);
+        // A back request answered by the stronger model names it.
+        const strong = panelMessageFromEvent({
+            type: 'back.request', callId: 'w1', path: 'src/a.scss', prompt: 'styles', mode: 'whole',
+            model: 'gpt-6.2-sol', escalated: true, reason: 'a long scss file',
+        });
+        assert.strictEqual(strong.model, 'gpt-6.2-sol');
+        assert.strictEqual(strong.escalated, true);
+        assert.strictEqual(strong.reason, 'a long scss file');
         const result = panelMessageFromEvent({
             type: 'back.result', callId: 'w1', path: 'src/a.js', ok: true, bytes: 42, mode: 'patch',
             edits: [{ startLine: 4, endLine: 4, text: 'const a = 1;' }], state: 'The file as it is now',

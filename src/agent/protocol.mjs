@@ -926,6 +926,9 @@ export function panelMessageFromEvent(event) {
             from: Number.isSafeInteger(event.from) ? event.from : 0,
             to: Number.isSafeInteger(event.to) ? event.to : 0,
             maxOutputTokens: Number.isSafeInteger(event.maxOutputTokens) ? event.maxOutputTokens : 0,
+            model: typeof event.model === 'string' ? event.model : '',
+            escalated: event.escalated === true,
+            reason: typeof event.reason === 'string' ? event.reason : '',
         };
     }
     if (event.type === 'back.result') {
@@ -946,6 +949,9 @@ export function panelMessageFromEvent(event) {
             error: typeof event.error === 'string' ? event.error : '',
             edits,
             state: typeof event.state === 'string' ? event.state : '',
+            model: typeof event.model === 'string' ? event.model : '',
+            escalated: event.escalated === true,
+            reason: typeof event.reason === 'string' ? event.reason : '',
         };
     }
     if (event.type === 'plan.updated') {

@@ -839,9 +839,9 @@ export async function agent(context) {
             if (message.phase === 'ready') {
                 trace(`write gate open${message.purpose ? `: ${message.purpose}` : ''}${message.maxOutputTokens ? ` (budget ${message.maxOutputTokens})` : ''}`);
             } else if (message.phase === 'request') {
-                trace(`back request ${message.mode ?? 'whole'} ${message.path ?? ''}${message.maxOutputTokens ? ` (max ${message.maxOutputTokens} tokens)` : ''}: ${String(message.prompt ?? '').slice(0, 200)}`);
+                trace(`back request ${message.mode ?? 'whole'} ${message.path ?? ''}${message.model ? ` by ${message.model}${message.escalated ? ' (stronger)' : ''}` : ''}${message.maxOutputTokens ? ` (max ${message.maxOutputTokens} tokens)` : ''}: ${String(message.prompt ?? '').slice(0, 200)}`);
             } else if (message.phase === 'result') {
-                trace(`write ${message.ok ? 'ok' : 'FAILED'} ${message.path ?? ''} (${message.bytes ?? 0} bytes)${message.error ? ` — ${message.error}` : ''}`);
+                trace(`write ${message.ok ? 'ok' : 'FAILED'} ${message.path ?? ''} (${message.bytes ?? 0} bytes)${message.model ? ` by ${message.model}${message.escalated ? ' (stronger)' : ''}` : ''}${message.error ? ` — ${message.error}` : ''}`);
                 if (message.state) {
                     trace(`  the state: ${String(message.state).slice(0, 300).replace(/\n/g, ' | ')}`);
                 }
