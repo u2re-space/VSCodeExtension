@@ -14,7 +14,9 @@ import {
     clientToolsFor,
 } from './protocol.mjs';
 
-export function createBus({ WebSocketImpl, schedule = setTimeout, clearSchedule = clearTimeout, onMessage, onStatus, onToolRequest = null, onApproval = null, onRunEnded = null, shell = '' }) {
+export function createBus({ WebSocketImpl, schedule = setTimeout, clearSchedule = clearTimeout, setIntervalImpl = setInterval, clearIntervalImpl = clearInterval, onMessage, onStatus, onToolRequest = null, onApproval = null, onRunEnded = null, shell = '' }) {
+    /** How often the holder of a tool renews the wait of the server (`tool.progress`). */
+    const PROGRESS_INTERVAL_MS = 30_000;
     let socket = null;
     let endpoint = null;
     let generation = 0;
@@ -108,6 +110,16 @@ export function createBus({ WebSocketImpl, schedule = setTimeout, clearSchedule 
         const controller = new AbortController();
         controller.runId = typeof frame.runId === 'string' ? frame.runId : '';
         inflight.add(controller);
+        // The wait of the server for the holder of a tool is renewed by `tool.progress`:
+        // a command of minutes is not cut off at the first threshold of the wait, and
+        // the late answer is not a stranger to the hub.
+        const keepAlive = setIntervalImpl(() => {
+            if (controller.signal.aborted || gen !== generation) {
+                return;
+            }
+            send({ type: 'tool.progress', requestId: frame.requestId });
+        }, PROGRESS_INTERVAL_MS);
+        keepAlive?.unref?.();
         try {
             const cwd = controller.runId ? (runDirs.get(controller.runId) ?? '') : '';
             // The rights of the tool: the server trusts the holder, so the holder asks
@@ -139,6 +151,7 @@ export function createBus({ WebSocketImpl, schedule = setTimeout, clearSchedule 
             }
             send(toolResultFrame(frame.requestId, { error: error?.message || String(error) }));
         } finally {
+            clearIntervalImpl(keepAlive);
             inflight.delete(controller);
         }
     };
@@ -152,6 +165,13 @@ export function createBus({ WebSocketImpl, schedule = setTimeout, clearSchedule 
         const controller = new AbortController();
         controller.runId = '';
         inflight.add(controller);
+        const keepAlive = setIntervalImpl(() => {
+            if (controller.signal.aborted || gen !== generation) {
+                return;
+            }
+            send({ type: 'tool.progress', requestId: request.requestId });
+        }, PROGRESS_INTERVAL_MS);
+        keepAlive?.unref?.();
         onMessage?.({ type: 'log', level: 'info', text: `инструмент редактора: ${request.name}` });
         try {
             // The call of a tool of the editor may come outside a run: the work folder
@@ -183,6 +203,7 @@ export function createBus({ WebSocketImpl, schedule = setTimeout, clearSchedule 
             }
             send(toolResultFrame(request.requestId, { error: error?.message || String(error) }));
         } finally {
+            clearIntervalImpl(keepAlive);
             inflight.delete(controller);
         }
     };

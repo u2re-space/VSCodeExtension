@@ -596,6 +596,13 @@ suite('agent protocol', () => {
         const ended = panelMessageFromHub({ type: 'run.ended', runId: 'r1', status: 'completed', exitCode: 0 });
         assert.strictEqual(ended.status, 'ended');
         assert.strictEqual(ended.exitCode, 0);
+        // A late answer for a settled request is a quiet note, not a failure of the connection.
+        assert.deepStrictEqual(
+            panelMessageFromHub({ type: 'error', code: 'bad_request', message: 'The requestId is unknown.' }),
+            { type: 'log', level: 'info', text: 'Запрос уже закрыт — поздний ответ проигнорирован.' },
+        );
+        // Another refusal is still an error.
+        assert.strictEqual(panelMessageFromHub({ type: 'error', code: 'internal_error', message: 'boom' }).state, 'error');
     });
 
     test('maps the plan and the progress of a run, and cleans the plan', () => {
@@ -1065,8 +1072,49 @@ suite('agent bus', () => {
         bus.close();
     });
 
-    test('remembers cwd from run.started and drops a result after close', async () => {
+    test('keeps the wait of the server alive while a tool of the editor runs', async () => {
+        // A command of minutes (a deploy, a build) outlives the wait of the server for the
+        // holder of a tool. The holder sends `tool.progress` while it works, so the server
+        // renews the wait and the late answer is not a stranger.
+        const scheduled = [];
         let release;
+        const gate = new Promise((resolve) => {
+            release = resolve;
+        });
+        const bus = createBus({
+            WebSocketImpl: FakeSocket,
+            schedule: () => 0,
+            clearSchedule: () => {},
+            setIntervalImpl: (fn) => { scheduled.push(fn); return scheduled.length; },
+            clearIntervalImpl: () => {},
+            onMessage: () => {},
+            onStatus: () => {},
+            onToolRequest: async () => {
+                await gate;
+                return { output: 'done', summary: 'sum' };
+            },
+        });
+        bus.connect({ url: 'ws://127.0.0.1:8765', token: 'tok' });
+        const socket = FakeSocket.latest;
+        socket.open();
+        socket.receive({ type: 'ready', runs: [] });
+        socket.receive({ type: 'run.started', run: { id: 'r1', source: 'client', status: 'running', command: 'run', title: 'run x', cwd: 'C:\\work' } });
+        socket.receive({ type: 'tool.request', runId: 'r1', requestId: 'q', name: 'run_command', args: { command: 'npm run deploy' } });
+        await new Promise((resolve) => setImmediate(resolve));
+        const progress = socket.sent.filter((frame) => frame.type === 'tool.progress');
+        assert.strictEqual(progress.length, 0, 'no progress before the interval');
+        assert.ok(scheduled.length >= 1, 'the keep-alive timer must be armed');
+        for (const fn of scheduled) fn();
+        const ticked = socket.sent.filter((frame) => frame.type === 'tool.progress');
+        assert.strictEqual(ticked.length, 1);
+        assert.strictEqual(ticked[0].requestId, 'q');
+        release();
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.strictEqual(socket.sent.filter((frame) => frame.type === 'tool.result').length, 1);
+        bus.close();
+    });
+
+    test('remembers cwd from run.started and drops a result after close', async () => {        let release;
         const gate = new Promise((resolve) => {
             release = resolve;
         });

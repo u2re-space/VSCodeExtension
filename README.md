@@ -220,11 +220,17 @@ The card is only visible when the panel is open, so the question has a **deadlin
 seconds) and the question goes to the editor as well: the user gets a notification with
 the buttons of it. The deadline is shorter than the wait of the server for the holder of
 a tool (120 seconds), so the answer of the editor always reaches the server while the
-server still knows the id of the request — an answer that comes too late is refused
-("The requestId is unknown."), and the run goes on with a tool that failed.
+server still knows the id of the request. The wait is **renewable**: while a held tool
+runs, the editor sends `tool.progress` every 30 seconds and the server starts its timer
+again — a command of minutes (a deploy, a build) is not cut off at the first threshold.
+A late answer for a request that is already settled is ignored by the server instead of
+being refused ("The requestId is unknown."): a long command that finishes after the wait
+was over, or a card clicked after the run ended, is a normal race and not a failure of
+the connection. A card of the editor's own gate lives on its own ids (`vext-…`) and is
+never sent to the bus once its question is gone.
 
-The questions die with the run: when the run is over, the server has forgotten the ids of
-its requests, and a question that lives on would answer a request that is not there.
+The questions die with the run: when the run is over, the server forgets the ids of its
+requests after a short while, and an answer for a request that is not there is ignored.
 
 ### The terminal of the agent
 

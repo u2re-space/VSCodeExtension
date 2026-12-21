@@ -978,6 +978,13 @@ export function panelMessageFromHub(frame) {
     if (frame.type === 'error' && frame.code === 'unauthorized') {
         return { type: 'status', state: 'unauthorized', detail: String(frame.message ?? 'Неверный токен.') };
     }
+    if (frame.type === 'error' && frame.code === 'bad_request'
+        && /requestId is unknown/i.test(String(frame.message ?? ''))) {
+        // The answer came after the request was settled (a run that ended, a wait that
+        // was over). The server forgot the id; the panel says it quietly instead of
+        // flashing a failure of the whole connection.
+        return { type: 'log', level: 'info', text: 'Запрос уже закрыт — поздний ответ проигнорирован.' };
+    }
     if (frame.type === 'error') {
         return { type: 'status', state: 'error', detail: String(frame.message ?? '') };
     }

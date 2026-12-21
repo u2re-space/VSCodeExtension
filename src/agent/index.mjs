@@ -1609,6 +1609,13 @@ export async function agent(context) {
                     waiter(message.decision);
                     return;
                 }
+                // The question of the editor lives on its own ids (`vext-…`): the server
+                // has never heard of them. A card that is answered after its question was
+                // settled (a timeout, the end of the run) must not go to the bus — the
+                // server would refuse the unknown id and the panel would flash an error.
+                if (String(message.requestId ?? '').startsWith('vext-')) {
+                    return;
+                }
                 // The question of the server: it runs a tool itself and asks the owner
                 // of the run.
                 if (acp.permit(message.requestId, message.optionId ?? message.decision)) {
@@ -1622,6 +1629,9 @@ export async function agent(context) {
                 if (waiter) {
                     rightsWaiters.delete(message.requestId);
                     waiter(message.text);
+                    return;
+                }
+                if (String(message.requestId ?? '').startsWith('vext-')) {
                     return;
                 }
                 bus.answer(message.requestId, message.text);
