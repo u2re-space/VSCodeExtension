@@ -1079,6 +1079,7 @@ export function createWorkspaceIo(vscode, root) {
                     }
                     this.readMemory.set(relative, {
                         size,
+                        mtimeMs: (await this.stat(abs).catch(() => null))?.mtimeMs ?? 0,
                         lines: 0,
                         content,
                     });
@@ -1137,18 +1138,33 @@ export function createWorkspaceIo(vscode, root) {
             await vscode.workspace.fs.delete(locate(vscode, root, abs));
         },
         async stat(abs) {
+            // **The open editor buffer is the truth, not the disk.** A dirty document
+            // differs from its file; a stat that answers the disk would say the remembered
+            // buffer is fresh while the user has already changed it.
+            const open = findDocument(vscode, abs);
+            if (open) {
+                const text = open.getText();
+                return {
+                    isFile: true,
+                    isDirectory: false,
+                    isSymbolicLink: false,
+                    size: byteLength(text),
+                    // The version of the document grows with every edit of the user.
+                    mtimeMs: typeof open.version === 'number' ? open.version : -byteLength(text),
+                };
+            }
             try {
                 const info = await vscode.workspace.fs.stat(locate(vscode, root, abs));
-                return { ...describeType(info.type), size: info.size };
+                return {
+                    ...describeType(info.type),
+                    size: info.size,
+                    mtimeMs: typeof info.mtime === 'number' ? info.mtime : 0,
+                };
             } catch (error) {
                 if (!missingFile(error)) {
                     throw error;
                 }
-                const doc = findDocument(vscode, abs);
-                if (!doc) {
-                    return null;
-                }
-                return { isFile: true, isDirectory: false, isSymbolicLink: false, size: byteLength(doc.getText()) };
+                return null;
             }
         },
         async readdir(abs) {
@@ -1327,11 +1343,22 @@ async function readFileTool(args, io) {
     // The memory of the file comes **first**: the file is in it — the preload put it
     // there — and the answer comes from the memory, without touching the disk.
     const remembered = io.readMemory?.get(rel);
+    // **The live file comes first.** The remembered copy is used only while the file on
+    // the disk (or the open editor buffer) is the same: a file edited by the user, by a
+    // command or by another tool after the memory was filled must be read again.
     // **The link is followed, not refused.** A link inside the project is a part of the
     // project — the guard of the paths has already checked where it leads.
-    const info = remembered?.content
+    const live = await statFollowed(io, abs).catch(() => null);
+    const rememberedStamp = remembered?.content
+        ? `${remembered.size}:${remembered.mtimeMs ?? 0}`
+        : '';
+    const liveStamp = live ? `${live.size}:${live.mtimeMs ?? 0}` : '';
+    // The memory answers when the file is unchanged; a file that is gone from the disk
+    // still answers from the preloaded copy (the memory of the run is the first source).
+    const fresh = Boolean(remembered?.content) && (!live || rememberedStamp === liveStamp);
+    const info = fresh
         ? { size: remembered.size, mtimeMs: remembered.mtimeMs ?? 0, isFile: true, isDirectory: false, isSymbolicLink: false }
-        : await statFollowed(io, abs);
+        : live;
     if (!info) {
         throw new Error(`Файл не найден: ${file}`);
     }
@@ -1347,31 +1374,19 @@ async function readFileTool(args, io) {
     // **The read memory of the run.** A second read of the same place of an unchanged
     // file is answered with a short note instead of repeating the text: it is already in
     // the history of the conversation. A write clears the memory, so the changed file is
-    // read again.
+    // read again. The copy is the remembered one while the file is unchanged, otherwise
+    // the file is read from the disk.
     const stamp = `${info.size}:${info.mtimeMs ?? 0}`;
     const from = Math.max(1, Number.isInteger(args.start_line) ? args.start_line : 1);
-    const readKey = `${rel}|${from}|${Number.isInteger(args.end_line) ? args.end_line : ''}`;
-    if (io.readSeen?.get(readKey) === stamp && remembered?.content) {
-        return {
-            output: `Файл ${rel} уже прочитан в этом разговоре и с тех пор не менялся. Его содержимое — выше в истории; читать его второй раз не нужно.`,
-            summary: `уже прочитан ${rel}`,
-        };
-    }
+    const hasRange = Number.isInteger(args.end_line);
     let buffer = null;
-    if (remembered && remembered.size === info.size && remembered.content) {
+    if (fresh && remembered && remembered.size === info.size && remembered.content) {
         buffer = remembered.content;
     } else {
         buffer = await io.readFile(abs);
         if (!buffer) {
             throw new Error(`Файл не найден: ${file}`);
         }
-        // The file goes into the memory: the next reading of it is answered from here.
-        io.readMemory?.set(rel, {
-            size: info.size,
-            mtimeMs: info.mtimeMs ?? 0,
-            lines: 0,
-            content: buffer,
-        });
     }
     if (buffer.subarray(0, 8192).includes(0)) {
         throw new Error(`Бинарный файл (${formatBytes(info.size)}); для изображений используйте view_image.`);
@@ -1384,10 +1399,13 @@ async function readFileTool(args, io) {
     }
     const lines = text.split(/\r?\n/);
     const total = lines.length;
-    let to = Math.min(total, Number.isInteger(args.end_line) ? args.end_line : total);
+    let to = Math.min(total, hasRange ? args.end_line : total);
     if (from > total) {
         throw new Error(`start_line ${from} больше числа строк (${total}).`);
     }
+    // The key of the read carries the actual last line of the answer (a read without
+    // `end_line` is cut by the size limit): two reads of the same place of the file are
+    // the same read only when they cover the same lines.
     let selected = lines.slice(from - 1, to);
     let bytes = byteLength(selected.join('\n'));
     let truncated = false;
@@ -1397,12 +1415,19 @@ async function readFileTool(args, io) {
         truncated = true;
         to = from + selected.length - 1;
     }
-    const width = String(to).length;
-    const numbered = selected.map((line, index) => `${String(from + index).padStart(width)}| ${line}`).join('\n');
-    const header = `# ${rel} — строки ${from}-${to} из ${total}${truncated ? ' (усечено по размеру; запросите диапазон start_line/end_line)' : ''}`;
+    const readKey = `${rel}|${from}|${to}`;
+    if (fresh && io.readSeen?.get(readKey) === stamp && remembered?.content) {
+        return {
+            output: `Файл ${rel} уже прочитан в этом разговоре и с тех пор не менялся. Его содержимое — выше в истории; читать его второй раз не нужно.`,
+            summary: `уже прочитан ${rel}`,
+        };
+    }
     // The file goes into the memory — with its **content**, so the next reading of it is
     // answered from here, without the disk.
     io.readMemory?.set(rel, { size: info.size, mtimeMs: info.mtimeMs ?? 0, lines: total, content: buffer });
+    const width = String(to).length;
+    const numbered = selected.map((line, index) => `${String(from + index).padStart(width)}| ${line}`).join('\n');
+    const header = `# ${rel} — строки ${from}-${to} из ${total}${truncated ? ' (усечено по размеру; запросите диапазон start_line/end_line)' : ''}`;
     io.readSeen?.set(readKey, stamp);
     return { output: `${header}\n${numbered}`, summary: `${file}: строки ${from}-${to}/${total}` };
 }
@@ -1575,6 +1600,201 @@ function stateOf(rel, text, title, options = {}) {
     });
 }
 
+/**
+ * The first meaningful line of a fragment: the line the piece of a file is centred on.
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+function firstNeedleLine(value) {
+    return String(value ?? '').split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? '';
+}
+
+/**
+ * The state of a file around the place a fragment is meant for.
+ *
+ * When a replacement fails because the exact fragment is not in the file, the model needs
+ * to see the lines **there** — the file may have changed, or the indentation may differ.
+ * The head of the file is not that place, and the model would read the file again.
+ *
+ * @param {string} rel
+ * @param {string} text
+ * @param {string} needle the fragment the model wanted
+ * @param {string} title
+ * @param {number} [around]
+ * @returns {string}
+ */
+function stateNear(rel, text, needle, title, around = 6) {
+    const lines = String(text ?? '').split(/\r?\n/);
+    const near = nearLineOf(text, needle);
+    if (!near) {
+        return stateOf(rel, text, title);
+    }
+    const at = near.line - 1;
+    const count = Math.max(1, String(needle ?? '').split(/\r?\n/).length);
+    return stateOf(rel, text, title, {
+        from: Math.max(1, at + 1 - around),
+        to: Math.min(lines.length, at + 1 + count + around),
+    });
+}
+
+/**
+ * The fragment of the file that is closest to a search text the model wanted to replace.
+ *
+ * The exact fragment may differ in one character or one line (a value, a quote, a comment
+ * changed by an earlier edit). The model needs to see that place with the numbers of its
+ * lines to repeat the edit with the exact text; the head of the file is not that place.
+ *
+ * @param {string} text the whole text of the file
+ * @param {string} needle the search text of the model
+ * @param {{ around?: number }} [options]
+ * @returns {{ from: number, to: number, total: number, lines: string[], whole: boolean, cut: boolean }|null}
+ */
+function closestFragment(text, needle, { around = 4 } = {}) {
+    const wanted = String(needle ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    if (!wanted.length) {
+        return null;
+    }
+    const lines = String(text ?? '').split(/\r?\n/);
+    // The score of a line: the length of the longest common prefix and suffix of the line
+    // and the wanted one (the middle may differ), and the count of the words they share.
+    const scoreOf = (line, wantedLine) => {
+        const a = line.trim();
+        const b = wantedLine;
+        if (!a || !b) {
+            return 0;
+        }
+        if (a === b) {
+            return 1000;
+        }
+        let prefix = 0;
+        while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) {prefix += 1;}
+        let suffix = 0;
+        while (suffix < a.length - prefix && suffix < b.length - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) {suffix += 1;}
+        const wordsA = new Set(a.split(/\W+/).filter((word) => word.length > 1));
+        const wordsB = new Set(b.split(/\W+/).filter((word) => word.length > 1));
+        let shared = 0;
+        for (const word of wordsA) {
+            if (wordsB.has(word)) {
+                shared += 1;
+            }
+        }
+        return prefix + suffix + shared * 2;
+    };
+    let best = { start: 0, score: 0 };
+    for (let start = 0; start + wanted.length <= lines.length; start += 1) {
+        let total = 0;
+        for (let offset = 0; offset < wanted.length; offset += 1) {
+            total += scoreOf(lines[start + offset], wanted[offset]);
+        }
+        if (total > best.score) {
+            best = { start, score: total };
+        }
+    }
+    // A single line search: the best line, if it shares a meaningful part of the text.
+    if (wanted.length === 1) {
+        let lineBest = { start: 0, score: 0 };
+        for (const [index, line] of lines.entries()) {
+            const score = scoreOf(line, wanted[0]);
+            if (score > lineBest.score) {
+                lineBest = { start: index, score };
+            }
+        }
+        if (lineBest.score > best.score) {
+            best = lineBest;
+        }
+    }
+    const needed = Math.max(3, wanted.join('').length * 0.35);
+    if (best.score < needed) {
+        return null;
+    }
+    const from = Math.max(1, best.start + 1 - around);
+    const to = Math.min(lines.length, best.start + wanted.length + around);
+    return {
+        from,
+        to,
+        total: lines.length,
+        lines: lines.slice(from - 1, to),
+        whole: from === 1 && to === lines.length,
+        cut: false,
+    };
+}
+
+/**
+ * How many times a fragment occurs in a text.
+ *
+ * @param {string} text
+ * @param {string} needle
+ * @returns {number}
+ */
+function countOf(text, needle) {
+    let count = 0;
+    for (let index = text.indexOf(needle); index !== -1; index = text.indexOf(needle, index + needle.length)) {
+        count += 1;
+    }
+    return count;
+}
+
+/**
+ * The line numbers (1-based) where a fragment starts.
+ *
+ * @param {string} text
+ * @param {string} needle
+ * @returns {number[]}
+ */
+function linesOfOccurrences(text, needle) {
+    const lines = [];
+    for (let index = text.indexOf(needle); index !== -1; index = text.indexOf(needle, index + needle.length)) {
+        lines.push(text.slice(0, index).split(/\r?\n/).length);
+    }
+    return lines;
+}
+
+/**
+ * A close line of the file for a fragment that was not found: the model sees what is there
+ * instead of guessing why the search text does not match.
+ *
+ * @param {string} text
+ * @param {string} needle
+ * @returns {{ line: number, text: string }|null}
+ */
+function nearLineOf(text, needle) {
+    const first = firstNeedleLine(needle);
+    if (!first) {
+        return null;
+    }
+    const lines = String(text ?? '').split(/\r?\n/);
+    const exact = lines.findIndex((line) => line.trim() === first);
+    if (exact >= 0) {
+        return { line: exact + 1, text: lines[exact] };
+    }
+    const loose = lines.findIndex((line) => line.includes(first));
+    if (loose >= 0) {
+        return { line: loose + 1, text: lines[loose] };
+    }
+    // The closest line by the shared beginning: `const target = 2;` and `const target = 1;`
+    // differ only in the value. A line that shares at least half of the text (and a few
+    // characters) is the place the model meant.
+    let best = -1;
+    let bestShared = 0;
+    for (const [index, line] of lines.entries()) {
+        const trimmed = line.trim();
+        if (!trimmed) {
+            continue;
+        }
+        let shared = 0;
+        while (shared < first.length && shared < trimmed.length && first[shared] === trimmed[shared]) {
+            shared += 1;
+        }
+        const enough = shared >= Math.max(6, Math.ceil(Math.min(first.length, trimmed.length) * 0.5));
+        if (enough && shared > bestShared) {
+            best = index;
+            bestShared = shared;
+        }
+    }
+    return best >= 0 ? { line: best + 1, text: lines[best] } : null;
+}
+
 async function writeFileTool(args, io) {
     if (typeof args.content !== 'string') {
         throw new Error('content должен быть строкой.');
@@ -1646,30 +1866,118 @@ async function replaceInFile(args, io) {
     }
     const { abs, rel } = await resolveInside(io, args.path, { forWrite: true, allowRoot: false });
     const text = await loadText(io, abs, rel, args.path, WRITE_LIMIT);
-    let count = 0;
-    for (let index = text.indexOf(args.search); index !== -1; index = text.indexOf(args.search, index + args.search.length)) {
-        count += 1;
-    }
+    let search = args.search;
+    let replacement = args.replacement;
+    let count = countOf(text, search);
     if (count === 0) {
-        const normalizedCount = text.replaceAll('\r\n', '\n').split(args.search.replaceAll('\r\n', '\n')).length - 1;
-        // **Что там.** Фрагмент не нашёлся — и модель знает это только потому, что дом
-        // показал ей файл: без этого она читает файл снова.
-        return {
-            error: normalizedCount > 0
-                ? 'Фрагмент не найден из-за различий переводов строк (CRLF/LF); прочитайте файл заново и используйте точный текст.'
-                : 'Фрагмент search не найден в файле; прочитайте файл и укажите точный уникальный текст.',
-            output: stateOf(rel, text, 'Файл как он есть'),
-            summary: `! ${rel}`,
+        // **The line endings and the indentation are the most common reasons of a miss.**
+        // The editor reads the text as it is on the disk; the model may write the search
+        // with other line endings, or with the wrong leading whitespace of the copied
+        // lines. The exact text stays the first choice; the match that differs only in
+        // those details is used when it is unambiguous, and the file keeps its endings.
+        const eol = text.includes('\r\n') ? '\r\n' : '\n';
+        const normalized = text.replaceAll('\r\n', '\n');
+        const asked = search.replaceAll('\r\n', '\n');
+        const notFound = () => {
+            const normalizedCount = countOf(normalized, asked);
+            const near = nearLineOf(text, asked);
+            const hint = near ? ` Близкая строка ${near.line}: ${near.text.trim().slice(0, 200)}` : '';
+            // The place closest to the wanted text: the model sees the actual lines with
+            // their numbers and repeats the edit with the exact text.
+            const piece = closestFragment(text, asked);
+            return {
+                error: normalizedCount > 0
+                    ? `Фрагмент не найден из-за различий переводов строк (CRLF/LF); прочитайте файл заново и используйте точный текст.${hint}`
+                    : `Фрагмент search не найден в файле; прочитайте файл и укажите точный уникальный текст.${hint}`,
+                output: piece
+                    ? stateBlock({ path: rel, text, fragment: piece, title: 'Файл как он есть' })
+                    : stateNear(rel, text, asked, 'Файл как он есть'),
+                summary: `! ${rel}`,
+            };
         };
+        const candidates = [];
+        const tried = new Set([search]);
+        const add = (needle, next) => {
+            if (!needle || tried.has(needle)) {
+                return;
+            }
+            tried.add(needle);
+            const found = countOf(text, needle);
+            if (found > 0) {
+                candidates.push({ needle, next, found });
+            }
+        };
+        // The same text with the line endings of the file.
+        if (eol === '\r\n' && !asked.includes('\r\n') && asked.includes('\n')) {
+            add(asked.replaceAll('\n', '\r\n'), replacement.replaceAll('\r\n', '\n').replaceAll('\n', '\r\n'));
+        }
+        if (eol === '\n' && asked.includes('\r\n')) {
+            add(asked, replacement.replaceAll('\r\n', '\n'));
+        }
+        // The lines with the indentation lost or changed: the search is compared line by
+        // line with the lines of the file without their leading whitespace. The found
+        // lines of the file are used as they are, and the replacement is aligned to the
+        // indentation of the first found line.
+        const searchLines = asked.split('\n').map((line) => line.trim());
+        const fileLines = text.split(/\r?\n/);
+        const hits = [];
+        if (searchLines.some(Boolean)) {
+            for (let start = 0; start + searchLines.length <= fileLines.length; start += 1) {
+                let fits = true;
+                for (let offset = 0; offset < searchLines.length; offset += 1) {
+                    if (fileLines[start + offset].trim() !== searchLines[offset]) {
+                        fits = false;
+                        break;
+                    }
+                }
+                if (fits) {
+                    hits.push(start);
+                }
+            }
+        }
+        if (hits.length) {
+            const firstHit = hits[0];
+            const actual = fileLines.slice(firstHit, firstHit + searchLines.length).join(eol);
+            const fileIndent = /^[ \t]*/.exec(fileLines[firstHit])?.[0] ?? '';
+            const baseIndent = /^[ \t]*/.exec(asked.split('\n')[0] ?? '')?.[0] ?? '';
+            const aligned = replacement.split(/\r?\n/).map((line) => {
+                if (!line.trim()) {
+                    return '';
+                }
+                if (baseIndent && line.startsWith(baseIndent)) {
+                    return `${fileIndent}${line.slice(baseIndent.length)}`;
+                }
+                return `${fileIndent}${line.replace(/^[ \t]*/, '')}`;
+            }).join(eol);
+            add(actual, aligned);
+        }
+        if (!candidates.length) {
+            return notFound();
+        }
+        // A single meaning of the text: the exact text was not found, and one of the
+        // equivalent forms is. Ambiguous equivalents are not guessed.
+        const first = candidates[0];
+        if (!candidates.every((item) => item.needle === first.needle && item.found === first.found)) {
+            return notFound();
+        }
+        search = first.needle;
+        replacement = first.next;
+        count = first.found;
     }
     if (count > 1 && !args.all) {
+        const places = linesOfOccurrences(text, search).slice(0, 8);
+        const where = places.length ? ` (строки ${places.join(', ')})` : '';
+        // The piece around the first occurrence: the model sees the context to narrow it.
+        const around = Math.max(2, search.split(/\r?\n/).length);
+        const firstLine = Math.max(1, (places[0] ?? 1) - around);
+        const lastLine = Math.min(text.split(/\r?\n/).length, (places[0] ?? 1) + search.split(/\r?\n/).length + around);
         return {
-            error: `Фрагмент встречается ${count} раз(а); уточните контекст или укажите all=true.`,
-            output: stateOf(rel, text, 'Файл как он есть'),
+            error: `Фрагмент встречается ${count} раз(а)${where}; уточните контекст или укажите all=true.`,
+            output: stateOf(rel, text, 'Файл как он есть', { from: firstLine, to: lastLine }),
             summary: `! ${rel}`,
         };
     }
-    const updated = args.all ? text.split(args.search).join(args.replacement) : text.replace(args.search, () => args.replacement);
+    const updated = args.all ? text.split(search).join(replacement) : text.replace(search, () => replacement);
     if (byteLength(updated) > WRITE_LIMIT) {
         throw new Error(`Содержимое больше лимита ${formatBytes(WRITE_LIMIT)}.`);
     }
@@ -1679,9 +1987,10 @@ async function replaceInFile(args, io) {
     forgetSeen(io, rel);
     // **Что стало.** Кусок — вокруг изменённого места: модель видит правку и её
     // окружение, и правит дальше без чтения.
+    const anchor = firstNeedleLine(replacement) || search.split(/\r?\n/)[0] || '';
     return {
         output: `Изменён ${rel}: замен ${args.all ? count : 1}.\n\n`
-            + stateOf(rel, updated, 'Файл как он есть теперь', { anchor: args.replacement }),
+            + stateOf(rel, updated, 'Файл как он есть теперь', { anchor }),
         summary: `~ ${rel}`,
         changes: [{ op: 'edit', path: rel }],
         // The difference of the file: for the panel, not for the model.

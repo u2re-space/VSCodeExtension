@@ -630,8 +630,14 @@ export async function agent(context) {
      * @param {string} root
      * @returns {Promise<object>}
      */
-    const runFileSystem = async (root) => {
+    const runFileSystem = async (root, fresh = false) => {
         if (runIo && runIo.root === root) {
+            if (fresh) {
+                // A new run is a new conversation: the notes "already read in this
+                // conversation" of the previous run are not true for it. The memory of the
+                // files stays (it is checked against the disk on every read).
+                runIo.readSeen?.clear();
+            }
             return runIo;
         }
         runIo = workspaceIo(root);
@@ -1559,7 +1565,7 @@ export async function agent(context) {
                 trace(`the shell of the commands: ${workspaceIo(cwd).shell}`);
                 // The code of the project goes into the memory before the run: the tools
                 // of the editor answer from it, and the work does not wait for the disk.
-                await runFileSystem(cwd);
+                await runFileSystem(cwd, true);
                 const result = bus.submit({
                     command: message.command,
                     prompt: message.prompt,

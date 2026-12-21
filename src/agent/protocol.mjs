@@ -182,7 +182,7 @@ export const CLIENT_TOOLS = Object.freeze([
     },
     {
         name: 'replace_in_file',
-        description: 'Replace a fragment of a file of the workspace of the editor.',
+        description: 'Replace a fragment of a file of the workspace of the editor. The search must be a unique fragment of the file unless all is true; a search with other line endings or another indentation than the file is matched when the result is unambiguous, and the file keeps its line endings. A failed replace answers with the piece of the file around the closest place — use the exact lines and numbers of that answer.',
         category: 'write',
         parameters: {
             type: 'object',

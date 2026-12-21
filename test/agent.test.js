@@ -2291,11 +2291,23 @@ suite('agent processing', () => {
             const secret = await executeProcessing({ name: 'read_file', args: { path: '.env' } }, io);
             assert.match(secret.error, /секретами/);
             const crlf = path.join(dir, 'win.txt');
-            fs.writeFileSync(crlf, 'one\r\ntwo');
-            const mismatch = await executeProcessing({
+            fs.writeFileSync(crlf, 'one\r\ntwo\r\nthree');
+            // The search with the line endings of the model is applied to the CRLF file,
+            // and the file keeps its CRLF endings.
+            const lineEnding = await executeProcessing({
                 name: 'replace_text', args: { path: 'win.txt', search: 'one\ntwo', replacement: 'x', all: false },
             }, io);
-            assert.match(mismatch.error, /CRLF\/LF/);
+            assert.ok(!lineEnding.error, `the LF search is applied to the CRLF file: ${lineEnding.error}`);
+            assert.strictEqual(fs.readFileSync(crlf, 'utf8'), 'x\r\nthree');
+            // The indentation lost by the model is tolerated, the found indentation is kept.
+            const indent = path.join(dir, 'indent.js');
+            fs.writeFileSync(indent, '  if (a) {\n    run();\n  }\n');
+            const squared = await executeProcessing({
+                name: 'replace_text', args: { path: 'indent.js', search: 'if (a) {\nrun();\n}', replacement: 'if (a) {\nconst next = 1;\n}', all: false },
+            }, io);
+            assert.ok(!squared.error, `the trimmed search is applied: ${squared.error}`);
+            // The replacement is aligned to the indentation of the found lines.
+            assert.strictEqual(fs.readFileSync(indent, 'utf8'), '  if (a) {\n  const next = 1;\n  }\n');
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }
@@ -2687,6 +2699,31 @@ suite('agent processing', () => {
             const fourth = await executeProcessing({ name: 'read_file', args: { path: 'a.txt' } }, io);
             assert.match(String(fourth?.output ?? ''), /уже прочитан/);
             assert.doesNotMatch(String(fourth?.output ?? ''), /bye/);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('the read memory is not trusted after the file changed on disk', async () => {
+        // The preload fills the memory before the run. A file edited later by the user, a
+        // command or another tool must be read again: the model would otherwise see the
+        // old lines and its edits would not match the file.
+        const dir = temp();
+        try {
+            const file = path.join(dir, 'a.txt');
+            fs.writeFileSync(file, 'before\n');
+            const io = diskIo(dir);
+            io.readMemory = new Map();
+            io.readSeen = new Map();
+            const first = await executeProcessing({ name: 'read_file', args: { path: 'a.txt' } }, io);
+            assert.match(String(first?.output ?? ''), /before/);
+            // The file changes on the disk; the stat reports a new mtime and size.
+            fs.writeFileSync(file, 'after\nextra\n');
+            const past = new Date(Date.now() + 5000);
+            fs.utimesSync(file, past, past);
+            const second = await executeProcessing({ name: 'read_file', args: { path: 'a.txt' } }, io);
+            assert.match(String(second?.output ?? ''), /after/, 'the changed file is read from the disk again');
+            assert.doesNotMatch(String(second?.output ?? ''), /before/);
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }

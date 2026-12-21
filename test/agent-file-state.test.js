@@ -137,6 +137,35 @@ suite('the state of a file in the context of the model', () => {
         }
     });
 
+    test('the failure of a patch shows the place of the fragment and where it is ambiguous', async () => {
+        const dir = temp();
+        try {
+            // The target line exists, the fragment around it does not: the output shows
+            // the place instead of the head of the file.
+            const lines = Array.from({ length: 60 }, (_, index) => `const line${index + 1} = '${'x'.repeat(130)}';`);
+            lines[39] = `const target = 1; // ${'x'.repeat(130)}`;
+            fs.writeFileSync(path.join(dir, 'a.js'), `${lines.join('\n')}\n`);
+            const io = diskIo(dir);
+            // The target line exists, the fragment around it does not: the output shows
+            // the place instead of the head of the file.
+            const missed = await executeProcessing({
+                name: 'replace_text', args: { path: 'a.js', search: 'const target = 2;', replacement: 'const target = 3;', all: false },
+            }, io);
+            assert.match(missed.error, /Близкая строка 40: const target = 1;/);
+            assert.match(missed.output, /40\| const target = 1;/);
+            assert.doesNotMatch(missed.output, /^ ?4\| const line4/m);
+            // An ambiguous fragment names the lines where it occurs.
+            fs.writeFileSync(path.join(dir, 'b.js'), 'const value = 1;\nconst other = 2;\nconst value = 3;\n');
+            const ambiguous = await executeProcessing({
+                name: 'replace_text', args: { path: 'b.js', search: 'const ', replacement: 'let ', all: false },
+            }, io);
+            assert.match(ambiguous.error, /встречается 3 раз/);
+            assert.match(ambiguous.error, /строки 1, 2, 3/);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     test('the frame of a failed tool carries its output', () => {
         const frame = toolResultFrame('r1', {
             error: 'the file is locked',
