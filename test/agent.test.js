@@ -2551,6 +2551,57 @@ suite('agent processing', () => {
         assert.match(ran.output, /hi/);
     });
 
+    test('a command that outlives its timeout is answered, not left hanging', async () => {
+        // The read of the output is a stream that ends with the command. A command that
+        // keeps running (a hung check, a server) must not leave the tool waiting forever:
+        // the timeout closes the terminal and the tool reports the timeout.
+        let endListener = null;
+        let disposed = 0;
+        const vscode = {
+            Uri: {
+                file: (file) => ({ fsPath: file, scheme: 'file' }),
+                joinPath: (base, ...parts) => ({ fsPath: [base.fsPath, ...parts].join('/'), scheme: base.scheme }),
+            },
+            workspace: {
+                workspaceFolders: [{ uri: { scheme: 'file', fsPath: 'C:\\work-hang' } }],
+                textDocuments: [],
+                fs: { stat: async () => ({ type: 2, size: 0 }) },
+            },
+            window: {
+                createTerminal() {
+                    return {
+                        shellIntegration: {
+                            executeCommand() {
+                                return {
+                                    // The stream never ends while the command hangs.
+                                    read: async function* read() {
+                                        yield 'partial\n';
+                                        await new Promise(() => {});
+                                    },
+                                };
+                            },
+                        },
+                        dispose() { disposed += 1; },
+                    };
+                },
+                onDidEndTerminalShellExecution(listener) {
+                    endListener = listener;
+                    return { dispose() {} };
+                },
+            },
+        };
+        const io = createWorkspaceIo(vscode, 'C:\\work-hang');
+        const started = Date.now();
+        const ran = await executeProcessing({
+            name: 'run_command', args: { command: 'check', shell: 'cmd', cwd: null, timeout_seconds: 1, reason: 'test' },
+        }, io);
+        assert.ok(Date.now() - started < 5000, 'the tool must answer at the timeout');
+        assert.match(ran.summary, /таймаут/);
+        assert.match(ran.output, /partial/);
+        assert.ok(disposed > 0, 'the hung terminal is closed');
+        assert.equal(endListener !== null, true);
+    });
+
     test('the terminal of the agent is visible', async () => {
         // A hidden terminal breaks the integration of the shell: the `executeCommand`
         // needs a shell that is really running.
