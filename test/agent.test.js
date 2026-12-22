@@ -2668,6 +2668,71 @@ suite('agent processing', () => {
         }
     });
 
+    test('the search handles a file path, glob alternations, exclusions and string booleans', async () => {
+        // The model writes the path of a file, composes globs with alternatives and joins
+        // them, excludes folders with `!`, sends `"false"` as text and searches inside
+        // files larger than a megabyte — each of these used to give "0 совпадений".
+        const dir = temp();
+        try {
+            fs.mkdirSync(path.join(dir, 'src', 'lib'), { recursive: true });
+            fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
+            fs.mkdirSync(path.join(dir, '.ai', 'logs'), { recursive: true });
+            fs.mkdirSync(path.join(dir, '.cursor'), { recursive: true });
+            fs.writeFileSync(path.join(dir, 'src', 'root-file.ts'), 'export const needle = 1;\n');
+            fs.writeFileSync(path.join(dir, 'src', 'lib', 'nested.ts'), 'export const needle = 2;\n');
+            fs.writeFileSync(path.join(dir, 'src', 'lib', 'nested.svelte'), '<script>const needle = 3;</script>\n');
+            fs.writeFileSync(path.join(dir, 'tests', 'a.test.ts'), 'needle in test\n');
+            fs.writeFileSync(path.join(dir, 'big.txt'), `${'x'.repeat(1_500_000)}\nneedle at end\n`);
+            fs.writeFileSync(path.join(dir, 'multi.txt'), 'alpha\nbeta\nneedle one\nneedle two\n');
+            fs.writeFileSync(path.join(dir, '.ai', 'logs', 'run.md'), 'noise needle in logs\n');
+            fs.writeFileSync(path.join(dir, '.cursor', 'memory.md'), 'needle in memory\n');
+            const io = diskIo(dir);
+
+            // A file as the path.
+            const byFile = await executeProcessing({ name: 'search_files', args: { query: 'needle', path: 'src/lib/nested.ts' } }, io);
+            assert.match(String(byFile.output ?? ''), /nested\.ts:1: export const needle = 2/);
+            assert.doesNotMatch(String(byFile.output ?? ''), /nested\.svelte/);
+
+            // Braces and comma lists.
+            const braces = await executeProcessing({ name: 'search_files', args: { query: 'needle', path: 'src', glob: '*.{ts,svelte}' } }, io);
+            assert.match(String(braces.output ?? ''), /nested\.svelte/);
+            assert.match(String(braces.output ?? ''), /root-file\.ts/);
+            const list = await executeProcessing({ name: 'search_files', args: { query: 'needle', path: 'src', glob: '*.ts, *.svelte' } }, io);
+            assert.match(String(list.output ?? ''), /nested\.ts/);
+            const deep = await executeProcessing({ name: 'search_files', args: { query: 'needle', path: 'src', glob: '**/*.{ts,svelte}' } }, io);
+            assert.match(String(deep.output ?? ''), /nested\.ts/);
+
+            // An exclusion and backslashes.
+            const excluded = await executeProcessing({ name: 'search_files', args: { query: 'needle', path: null, glob: '!tests/**' } }, io);
+            assert.match(String(excluded.output ?? ''), /nested\.ts/);
+            assert.doesNotMatch(String(excluded.output ?? ''), /tests\/a\.test\.ts/);
+            const windowsGlob = await executeProcessing({ name: 'search_files', args: { query: 'needle', path: 'src', glob: 'lib\\*.ts' } }, io);
+            assert.match(String(windowsGlob.output ?? ''), /nested\.ts/);
+
+            // String booleans and a multiline query.
+            const plain = await executeProcessing({ name: 'search_files', args: { query: 'needle (one', path: null, regex: 'false' } }, io);
+            assert.match(String(plain.output ?? ''), /Совпадений не найдено/);
+            const paths = await executeProcessing({ name: 'search_files', args: { query: 'nested', path: 'src', inContent: 'false' } }, io);
+            assert.match(String(paths.output ?? ''), /src\/lib\/nested\.ts/);
+            const multiline = await executeProcessing({ name: 'search_files', args: { query: 'needle one\nneedle two', path: null } }, io);
+            assert.match(String(multiline.output ?? ''), /multi\.txt:3:/);
+
+            // A big file is still read; the house's own folders are skipped unless asked for.
+            const big = await executeProcessing({ name: 'search_files', args: { query: 'needle at end', path: null } }, io);
+            assert.match(String(big.output ?? ''), /big\.txt/);
+            const noise = await executeProcessing({ name: 'search_files', args: { query: 'noise needle', path: null } }, io);
+            assert.doesNotMatch(String(noise.output ?? ''), /\.ai\/logs/);
+            const hidden = await executeProcessing({ name: 'search_files', args: { query: 'needle', path: '.cursor' } }, io);
+            assert.match(String(hidden.output ?? ''), /\.cursor\/memory\.md/);
+
+            // A missing path is an error, not "0 совпадений".
+            const missing = await executeProcessing({ name: 'search_files', args: { query: 'needle', path: 'src/nope' } }, io);
+            assert.match(String(missing.error ?? ''), /не найден/i);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     test('the questions of the rights die with the run', async () => {
         // The run is over: the server has forgotten the ids of the requests. A question
         // that lives after the run ends answers a request the server does not know —

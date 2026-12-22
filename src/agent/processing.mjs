@@ -17,7 +17,8 @@ import { resolveRealPathOrSelf } from '../fs/realpath.ts';
  */
 const READ_ANSWER_LIMIT = 48 * 1024;
 const WRITE_LIMIT = 4 * 1024 * 1024;
-const SEARCH_FILE_LIMIT = 1024 * 1024;
+/** The ceiling of one file the search reads: bigger files are not scanned. */
+const SEARCH_FILE_HARD_LIMIT = 8 * 1024 * 1024;
 const LIST_LIMIT = 400;
 const SEARCH_LIMIT = 60;
 const OUTPUT_LIMIT = 64 * 1024;
@@ -57,6 +58,8 @@ const FORBIDDEN_DIRS = /^(?:\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker)$/i;
 const NOISY_DIRS = /^(?:\.git|node_modules|\.hg|\.svn|dist|build|coverage|\.next|\.nuxt|\.cache|\.venv|venv|__pycache__|target|\.ai-agent|\.backup)$/i;
 const READ_ONLY_DIRS = /^(?:\.git|node_modules)$/i;
 const SEARCH_SKIP = /^\.env|\.(pem|key|p12|pfx)$/i;
+/** The folders the search walks past by default: the state of the house is not the code. */
+const SEARCH_NOISY_DIRS = /^(?:\.ai|\.agents?|\.claude|\.codex|\.cursor|cache|logs)$/i;
 const SHELLS = ['powershell', 'pwsh', 'cmd', 'bash', 'sh', 'zsh'];
 const encoder = new TextEncoder();
 const utf8 = new TextDecoder('utf-8', { fatal: true });
@@ -195,32 +198,149 @@ function samePath(left, right) {
  * The matcher of a pattern of the names of the files.
  *
  * A pattern is a glob: `*` is any text except the slash, `**` is any text, `?` is one
- * character. The rule is the one of the catalog of the server (`globMatcher`).
+ * character; `{a,b}` is a list of alternatives, and a leading `!` excludes the matching
+ * files. A pattern is a list of comma-separated parts as well: `*.scss, *.svelte` is two
+ * patterns.
  *
  * The pattern is matched against **the whole relative path** and against the name of the
  * file — so `*.tsx` finds `menu.tsx`, and the pattern with the double star finds
- * `src/components/menu/menu.tsx`. A pattern that matched only the name of the file told
- * the model that the project was empty, and the model read the files of it one by one
- * until the budget of the turns was gone.
+ * `src/components/menu/menu.tsx`. A leading `./` is ignored, the backslashes are read as
+ * slashes: the model writes the path as the system shows it.
  *
  * @param {string} pattern
- * @returns {RegExp|null}
+ * @returns {{ include: RegExp[]|null, exclude: RegExp[]|null }}
  */
 function globMatcher(pattern) {
-    const text = String(pattern ?? '').trim();
+    const text = String(pattern ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
     if (!text) {
-        return null;
+        return { include: null, exclude: null };
     }
-    const body = text
+    const positives = [];
+    const negatives = [];
+    for (const piece of splitGlobList(text)) {
+        const part = piece.trim();
+        if (!part) {continue;}
+        const negated = part.startsWith('!');
+        const body = negated ? part.slice(1) : part;
+        for (const variant of expandBraces(body)) {
+            const compiled = oneGlobRegex(variant);
+            if (!compiled) {continue;}
+            (negated ? negatives : positives).push(compiled);
+        }
+    }
+    return {
+        include: positives.length ? positives : null,
+        exclude: negatives.length ? negatives : null,
+    };
+}
+
+/**
+ * Split a list of glob patterns on the commas that are not inside a `{a,b}` group.
+ * @param {string} text
+ * @returns {string[]}
+ * @ai.hint pure
+ */
+function splitGlobList(text) {
+    const out = [];
+    let depth = 0;
+    let current = '';
+    for (const character of text) {
+        if (character === '{') {depth += 1;}
+        else if (character === '}') {depth = Math.max(0, depth - 1);}
+        if (character === ',' && depth === 0) {
+            out.push(current);
+            current = '';
+            continue;
+        }
+        current += character;
+    }
+    out.push(current);
+    return out;
+}
+
+/**
+ * The body of a glob pattern: the braces `{a,b}` are expanded and every part is compiled.
+ * @param {string} raw
+ * @returns {RegExp|null}
+ * @ai.hint pure
+ */
+function oneGlobRegex(raw) {
+    const part = raw.trim().replace(/^\.\//, '');
+    if (!part) {return null;}
+    const body = part
         .replace(/[.+^${}()|[\]\\]/g, '\\$&')
         .replace(/\*\*/g, '\u0000')
         .replace(/\*/g, '[^/]*')
         .replace(/\?/g, '[^/]')
         .replace(/\u0000/g, '.*');
-    // The pattern is not anchored at the start: the double star of it may be empty, and
-    // the pattern must find the file by its path — `src/components/menu/menu.tsx`.
     const head = body.startsWith('.*') ? `^${body}` : `^(?:.*/)?${body}`;
     return new RegExp(`${head}(?:/.*)?$`, 'i');
+}
+
+/**
+ * Fix the same blind spots of `globMatcher` in the tool of the server:
+ * `{a,b}` alternatives, comma-separated lists, `!` exclusions, backslashes and `./`.
+ *
+ * Kept beside the matcher of `u2ai-server` so the server and the extension answer the
+ * same set of files.
+ *
+ * @param {string} pattern
+ * @returns {{ include: RegExp[]|null, exclude: RegExp[]|null }}
+ * @ai.hint pure
+ */
+
+/**
+ * Expand the groups of alternatives of a glob: `*.{ts,svelte}` → `*.ts` and `*.svelte`.
+ * @param {string} pattern
+ * @returns {string[]}
+ * @ai.hint pure
+ */
+function expandBraces(pattern) {
+    const text = String(pattern ?? '');
+    const open = text.indexOf('{');
+    if (open < 0) {return [text];}
+    let depth = 0;
+    let close = -1;
+    for (let index = open; index < text.length; index += 1) {
+        if (text[index] === '{') {depth += 1;}
+        else if (text[index] === '}') {
+            depth -= 1;
+            if (depth === 0) { close = index; break; }
+        }
+    }
+    if (close < 0) {return [text];}
+    const head = text.slice(0, open);
+    const tail = text.slice(close + 1);
+    const options = [];
+    let current = '';
+    depth = 0;
+    for (const character of text.slice(open + 1, close)) {
+        if (character === '{') {depth += 1;}
+        if (character === '}') {depth -= 1;}
+        if (character === ',' && depth === 0) { options.push(current); current = ''; continue; }
+        current += character;
+    }
+    options.push(current);
+    const out = [];
+    for (const option of options) {
+        for (const rest of expandBraces(`${head}${option}${tail}`)) {out.push(rest);}
+    }
+    return out;
+}
+
+/**
+ * Whether a relative path of a file matches the pattern of the search.
+ * @param {{ include: RegExp[]|null, exclude: RegExp[]|null }} names
+ * @param {string} relative
+ * @param {string} name
+ * @returns {boolean}
+ * @ai.hint pure
+ */
+function matchesGlob(names, relative, name) {
+    if (!names || (!names.include && !names.exclude)) {return true;}
+    if (names.exclude?.some((pattern) => pattern.test(name) || pattern.test(relative))) {return false;}
+    if (names.include && !names.include.some((pattern) => pattern.test(name) || pattern.test(relative))) {return false;}
+    return true;
 }
 
 /**
@@ -1453,16 +1573,27 @@ async function readFileTool(args, io) {
     return { output: `${header}\n${numbered}`, summary: `${file}: строки ${from}-${to}/${total}` };
 }
 
+/** A boolean argument of a tool: the model may send `"false"` as a string. */
+function truthyArg(value, fallback = false) {
+    if (value === undefined || value === null) {return fallback;}
+    if (typeof value === 'boolean') {return value;}
+    if (typeof value === 'number') {return value !== 0;}
+    if (typeof value === 'string') {return !['', 'false', '0', 'no', 'off'].includes(value.trim().toLowerCase());}
+    return Boolean(value);
+}
+
 async function searchFiles(args, io, signal) {
-    const query = typeof args.query === 'string' ? args.query : '';
+    const query = typeof args.query === 'string'
+        ? args.query
+        : (typeof args.pattern === 'string' ? args.pattern : (typeof args.q === 'string' ? args.q : ''));
     if (!query) {
         throw new Error('Пустой запрос поиска.');
     }
     const dir = typeof args.path === 'string' && args.path.trim() ? args.path : '.';
-    const regex = Boolean(args.regex);
+    const regex = truthyArg(args.regex);
     // `inContent: false` matches the paths of the files instead of their text — the
     // contract of the catalog of the 0.3.0.
-    const inContent = args.inContent !== false;
+    const inContent = !(args.inContent === false || args.inContent === 'false' || args.inContent === 0);
     const glob = typeof args.glob === 'string' ? args.glob.trim() : '';
     let matcher = null;
     if (regex) {
@@ -1472,108 +1603,144 @@ async function searchFiles(args, io, signal) {
             throw new Error(`Некорректное регулярное выражение: ${error.message}`);
         }
     }
+    const needle = query.toLowerCase();
     const names = globMatcher(glob);
     const { abs, rel } = await resolveInside(io, dir);
     const results = [];
     let scanned = 0;
     let truncated = false;
-    const walk = async (current, prefix) => {
-        if (truncated) {
+    // Search inside one file when the path names a file, not a directory.
+    const targetInfo = await statFollowed(io, abs).catch(() => null);
+    const oneFile = Boolean(targetInfo && (targetInfo.isFile || targetInfo.isSymbolicLink));
+    /**
+     * Check one file: its name against the glob, then its text (or its path) against the query.
+     * @param {string} full
+     * @param {string} relative
+     * @param {string} name
+     * @returns {Promise<void>}
+     */
+    const lookAt = async (full, relative, name) => {
+        if (truncated) {return;}
+        if (!matchesGlob(names, relative, name)) {return;}
+        scanned += 1;
+        if (!inContent) {
+            if (matchPath(query, regex, matcher, relative)) {
+                results.push(relative);
+                if (results.length >= SEARCH_LIMIT) {truncated = true;}
+            }
             return;
         }
-        ensure(signal);
-        let entries;
+        let info = await statFollowed(io, full);
+        if (!info && oneFile) {info = targetInfo;}
+        if (!info?.isFile) {return;}
+        // Bigger files are still read: a lockfile or a generated stylesheet is where the
+        // answer often is. Only the truly huge ones are skipped.
+        if (info.size > SEARCH_FILE_HARD_LIMIT) {return;}
+        const buffer = await io.readFile(full);
+        if (!buffer || buffer.subarray(0, 8192).includes(0)) {return;}
+        let text;
         try {
-            entries = await io.readdir(current);
+            text = utf8.decode(buffer);
         } catch {
             return;
         }
-        for (const entry of entries) {
-            if (truncated) {
-                return;
+        const lines = text.split(/\r?\n/);
+        const multi = query.includes('\n');
+        if (multi && !regex) {
+            // A multiline query: the lines around the match are reported.
+            const hay = text.toLowerCase();
+            let at = hay.indexOf(needle);
+            while (at !== -1 && results.length < SEARCH_LIMIT) {
+                const line = text.slice(0, at).split(/\r?\n/).length;
+                const snippet = query.split(/\r?\n/).join(' ⏎ ').slice(0, 240);
+                results.push(`${relative}:${line}: ${snippet}`);
+                at = hay.indexOf(needle, at + needle.length);
             }
-            const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
-            if (entry.isDirectory) {
-                if (NOISY_DIRS.test(entry.name) || FORBIDDEN_DIRS.test(entry.name)) {
-                    continue;
-                }
-                await walk(joinPath(current, entry.name), relative);
+            if (results.length >= SEARCH_LIMIT) {truncated = true;}
+            return;
+        }
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            const hit = regex ? matcher.test(line) : line.toLowerCase().includes(needle);
+            if (!hit) {
                 continue;
             }
-            if (entry.isSymbolicLink && !prefix) {
-                // **The links of the root are the projects of the house.** The house keeps
-                // its projects beside the workspace and links to them, and the search has to
-                // reach them — otherwise the agent cannot find anything in the projects of
-                // the house. The link is followed only when it is directly under the root of
-                // the walk: a link deeper may lead anywhere. A link to a file is not
-                // followed: the listing of it fails and the walk goes on.
-                await walk(joinPath(current, entry.name), relative);
-                continue;
-            }
-            // **A link to a file is a file.** The guard of the paths has already checked
-            // where the link leads, so a link inside the project is read like the file it
-            // names — and a search that skipped it would say that the project is empty.
-            if (entry.isSymbolicLink) {
-                const linked = await statFollowed(io, joinPath(current, entry.name));
-                if (!linked?.isFile || SEARCH_SKIP.test(entry.name)) {
-                    continue;
-                }
-            } else if (!entry.isFile || SEARCH_SKIP.test(entry.name)) {
-                continue;
-            }
-            if (names && !names.test(entry.name) && !names.test(relative)) {
-                continue;
-            }
-            // The file is looked at — the counter says how many of them the search has
-            // read. The model reads that number, so it must be the truth: a search that
-            // says "0 файлов" tells the model that the project is empty.
-            scanned += 1;
-            if (!inContent) {
-                // The paths are matched, not the text of the files.
-                if (!matchPath(query, regex, matcher, relative)) {
-                    continue;
-                }
-                results.push(relative);
-                if (results.length >= SEARCH_LIMIT) {
-                    truncated = true;
-                    break;
-                }
-                continue;
-            }
-            const full = joinPath(current, entry.name);
-            const info = await statFollowed(io, full);
-            if (!info?.isFile || info.size > SEARCH_FILE_LIMIT) {
-                continue;
-            }
-            const buffer = await io.readFile(full);
-            if (!buffer || buffer.subarray(0, 8192).includes(0)) {
-                continue;
-            }
-            let text;
-            try {
-                text = utf8.decode(buffer);
-            } catch {
-                continue;
-            }
-            const lines = text.split(/\r?\n/);
-            for (let i = 0; i < lines.length; i++) {
-                const line = lines[i];
-                const hit = regex ? matcher.test(line) : line.toLowerCase().includes(query.toLowerCase());
-                if (!hit) {
-                    continue;
-                }
-                results.push(`${relative}:${i + 1}: ${line.trim().slice(0, 240)}`);
-                if (results.length >= SEARCH_LIMIT) {
-                    truncated = true;
-                    break;
-                }
+            results.push(`${relative}:${i + 1}: ${line.trim().slice(0, 240)}`);
+            if (results.length >= SEARCH_LIMIT) {
+                truncated = true;
+                break;
             }
         }
     };
-    await walk(abs, rel === '.' ? '' : rel);
+    if (oneFile) {
+        await lookAt(abs, rel, basename(abs));
+    } else {
+        const rootPath = rel === '.' ? '' : rel;
+        // The hidden folders of the tools are searched when the path itself names one of
+        // them (the model asks for `.cursor` explicitly) — and skipped otherwise.
+        const insideHidden = /(?:^|\/)(?:\.ai|\.agents?|\.claude|\.codex|\.cursor)(?:\/|$)/i.test(rootPath);
+        const walk = async (current, prefix) => {
+            if (truncated) {
+                return;
+            }
+            ensure(signal);
+            let entries;
+            try {
+                entries = await io.readdir(current);
+            } catch {
+                return;
+            }
+            for (const entry of entries) {
+                if (truncated) {
+                    return;
+                }
+                const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+                if (entry.isDirectory) {
+                    if (NOISY_DIRS.test(entry.name) || FORBIDDEN_DIRS.test(entry.name)) {
+                        continue;
+                    }
+                    if (SEARCH_NOISY_DIRS.test(entry.name) && !insideHidden) {
+                        continue;
+                    }
+                    await walk(joinPath(current, entry.name), relative);
+                    continue;
+                }
+                if (entry.isSymbolicLink && !prefix) {
+                    // **The links of the root are the projects of the house.** The house keeps
+                    // its projects beside the workspace and links to them, and the search has to
+                    // reach them — otherwise the agent cannot find anything in the projects of
+                    // the house. The link is followed only when it is directly under the root of
+                    // the walk: a link deeper may lead anywhere. A link to a file is not
+                    // followed: the listing of it fails and the walk goes on.
+                    await walk(joinPath(current, entry.name), relative);
+                    continue;
+                }
+                // **A link to a file is a file.** The guard of the paths has already checked
+                // where the link leads, so a link inside the project is read like the file it
+                // names — and a search that skipped it would say that the project is empty.
+                if (entry.isSymbolicLink) {
+                    const linked = await statFollowed(io, joinPath(current, entry.name));
+                    if (!linked?.isFile || SEARCH_SKIP.test(entry.name)) {
+                        continue;
+                    }
+                } else if (!entry.isFile || SEARCH_SKIP.test(entry.name)) {
+                    continue;
+                }
+                await lookAt(joinPath(current, entry.name), relative, entry.name);
+            }
+        };
+        await walk(abs, rootPath);
+    }
+    if (!results.length && !oneFile && !(scanned > 0)) {
+        // The path of the search is not a directory: the model asked for a file that is not there.
+        const info = await io.stat(abs).catch(() => null);
+        if (!info) {
+            throw new Error(`Путь поиска не найден: ${dir}`);
+        }
+    }
     const body = results.length
         ? `${results.join('\n')}${truncated ? `\n…результаты усечены (${SEARCH_LIMIT})` : ''}`
-        : `Совпадений не найдено (просмотрено файлов: ${scanned}).`;
+        : `Совпадений не найдено (просмотрено файлов: ${scanned}${scanned === 0 && glob ? `, фильтр ${glob} не подошёл ни одному файлу` : ''}).`;
     return { output: body, summary: `${results.length} совпадений` };
 }
 

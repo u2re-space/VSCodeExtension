@@ -160,7 +160,7 @@ export const CLIENT_TOOLS = Object.freeze([
                 path: { type: 'string', description: 'The path, relative to the root of the workspace.' },
                 regex: { type: 'boolean', description: 'The query is a regular expression.' },
                 inContent: { type: 'boolean', description: 'The text of the files is searched. False = the paths are matched.' },
-                glob: { type: 'string', description: 'The names of the files to search in, like `*.scss` or `**/*.tsx`.' },
+                glob: { type: 'string', description: 'The names of the files to search in, like `*.scss` or `**/*.tsx`. `{a,b}` is a list of alternatives (`*.{ts,svelte}`), a comma joins patterns, a leading `!` excludes files (`!tests/**`).' },
             },
             required: ['query'],
         },
