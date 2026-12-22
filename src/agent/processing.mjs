@@ -736,28 +736,30 @@ function waitForExit(vscode, execution, timeoutMs, signal) {
     });
 }
 
-async function collectOutput(stream) {
-    let stdout = '';
-    let truncated = false;
+async function collectOutput(stream, sink = { stdout: '', truncated: false }) {
     if (!stream || typeof stream[Symbol.asyncIterator] !== 'function') {
-        return { stdout, truncated };
+        return sink;
     }
-    for await (const chunk of stream) {
-        const text = cleanOutput(String(chunk ?? ''));
-        if (!text) {
-            continue;
+    try {
+        for await (const chunk of stream) {
+            const text = cleanOutput(String(chunk ?? ''));
+            if (!text) {
+                continue;
+            }
+            if (sink.stdout.length >= OUTPUT_LIMIT) {
+                sink.truncated = true;
+                continue;
+            }
+            const room = OUTPUT_LIMIT - sink.stdout.length;
+            sink.stdout += text.slice(0, room);
+            if (text.length > room) {
+                sink.truncated = true;
+            }
         }
-        if (stdout.length >= OUTPUT_LIMIT) {
-            truncated = true;
-            continue;
-        }
-        const room = OUTPUT_LIMIT - stdout.length;
-        stdout += text.slice(0, room);
-        if (text.length > room) {
-            truncated = true;
-        }
+    } catch {
+        // The terminal was closed under the read: the output collected so far stays.
     }
-    return { stdout, truncated };
+    return sink;
 }
 
 /**
@@ -886,7 +888,13 @@ async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal, supp
     }
     const execution = integration.executeCommand(historyLine(commandText, suppressHistory));
     const ending = waitForExit(vscode, execution, timeoutMs, signal);
-    const output = await collectOutput(execution.read());
+    // The reading of the output is a stream that ends only with the command. A command
+    // that outlives its timeout (or is cancelled) would leave this read pending forever:
+    // the tool would never answer and the run would hang in the terminal. So the wait of
+    // the exit and the read of the output are awaited together, and the terminal is closed
+    // when the wait ends by time or by cancel.
+    const sink = { stdout: '', truncated: false };
+    const collecting = collectOutput(execution.read(), sink);
     const end = await ending;
     if (end.timedOut || end.cancelled) {
         terminal.dispose?.();
@@ -899,13 +907,26 @@ async function runInTerminal(vscode, commandText, { cwd, timeoutMs, signal, supp
         terminals.delete(key);
         preambles.delete(key);
     }
+    if (end.timedOut || end.cancelled) {
+        // Give the closed terminal a moment to flush what was already printed; the read
+        // may never settle if the shell did not die with the terminal.
+        await Promise.race([
+            collecting,
+            new Promise((resolve) => {
+                const timer = setTimeout(resolve, 300);
+                timer.unref?.();
+            }),
+        ]);
+    } else {
+        await collecting;
+    }
     return {
         exitCode: end.exitCode,
         timedOut: end.timedOut,
         cancelled: end.cancelled,
         durationMs: Date.now() - started,
-        truncated: output.truncated,
-        stdout: output.stdout,
+        truncated: sink.truncated,
+        stdout: sink.stdout,
         stderr: '',
         error: null,
     };
