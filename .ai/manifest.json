@@ -1,0 +1,18 @@
+{
+  "manifestVersion": 1,
+  "systems": {
+    "images": {
+      "updatedAt": "2027-01-01T04:25:04.421Z",
+      "delivery": "./",
+      "artifacts": {
+        "assets": ".",
+        "pictures": [
+          "C:\\Users\\U2RE\\AppData\\Local\\Temp\\ai-image-probe\\portrait-fixed.png"
+        ]
+      },
+      "command": "edit",
+      "model": "google/gemini-nano-banana-3"
+    }
+  },
+  "updatedAt": "2027-01-01T04:25:04.421Z"
+}
