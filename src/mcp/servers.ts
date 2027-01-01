@@ -3,7 +3,7 @@ import type * as vscode from "vscode";
 import * as path from "path";
 import * as os from "os";
 import { readFile, writeFile, mkdir } from "fs/promises";
-import { LosslessNumber, isInteger, isSafeNumber, parseJSON5, stringify } from "lossless-json5";
+import { LosslessNumber, isInteger, isSafeNumber, parseJSON6, stringify } from "lossless-json6";
 
 import vscodePromise from "../imports/api.ts";
 import { serveHome } from "../agent/endpoint.mjs";
@@ -26,8 +26,9 @@ export function agentHome(env: Record<string, string | undefined> = process.env)
  *
  * The file is `~/.ai-serve/mcp.json` — the same file the server of the agent reads when it
  * starts. The entry of a server is free: a program with its arguments, or an address with
- * a token and the headers. The file is read as JSON5 through lossless-json5 and written as
- * strict JSON, so comments, unquoted keys and lossless numbers survive the read.
+ * a token and the headers. The file is read as JSON5/JSON6 through lossless-json6 and
+ * written as strict JSON, so comments, unquoted keys and lossless numbers survive the
+ * read.
  */
 export interface McpServerEntry {
     name: string;
@@ -50,11 +51,11 @@ export function mcpFile(): string {
 }
 
 /**
- * Read one JSON5 number the way the shared package does: safe values and special tokens
- * stay regular numbers, a big integer becomes BigInt, and a finite number that no `number`
- * can keep becomes a LosslessNumber with its canonical decimal spelling.
+ * Read one loose JSON5/JSON6 number the way the shared package does: safe values and
+ * special tokens stay regular numbers, a big integer becomes BigInt, and a finite number
+ * that no `number` can keep becomes a LosslessNumber with its canonical decimal spelling.
  */
-function parseJson5Number(value: string): number | bigint | LosslessNumber {
+function parseLooseNumber(value: string): number | bigint | LosslessNumber {
     const raw = String(value);
     let sign = "";
     let unsigned = raw;
@@ -99,8 +100,8 @@ export async function readServers(file: string): Promise<{ servers: McpServerEnt
         return { servers: [], broken: false };
     }
     try {
-        const parsed = parseJSON5(raw.replace(/^\uFEFF/, ""), null, {
-            parseNumber: parseJson5Number,
+        const parsed = parseJSON6(raw.replace(/^\uFEFF/, ""), null, {
+            parseNumber: parseLooseNumber,
             onDuplicateKey: ({ newValue }) => newValue,
         }) as { servers?: unknown } | unknown[] | null;
         const list = Array.isArray(parsed) ? parsed : parsed?.servers;

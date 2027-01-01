@@ -1006,6 +1006,6 @@
     },
     "dependencies": {
         "highlight.js": "^11.12.0",
-        "lossless-json5": "^4.3.4"
+        "lossless-json6": "^4.3.4"
     }
 }

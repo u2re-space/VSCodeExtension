@@ -81,9 +81,9 @@ suite('The servers of MCP', () => {
         const dir = mkdtempSync(path.join(tmpdir(), 'vext-mcp-json5-'));
         const file = path.join(dir, 'mcp.json');
         writeFileSync(file, `{
-            // comments, unquoted keys and trailing commas are JSON5
+            // comments, unquoted keys, numeric separators and trailing commas are JSON5/JSON6
             servers: [
-                { name: 'one', command: 'node', timeoutMs: 9007199254740993, },
+                { name: 'one', command: 'node', timeoutMs: 9_007_199_254_740_993, },
             ],
         }`, 'utf8');
         const read = await readServers(file);
