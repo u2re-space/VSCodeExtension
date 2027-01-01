@@ -3,6 +3,7 @@ import type * as vscode from "vscode";
 import * as path from "path";
 import * as os from "os";
 import { readFile, writeFile, mkdir } from "fs/promises";
+import { LosslessNumber, isInteger, isSafeNumber, parseJSON5, stringify } from "lossless-json5";
 
 import vscodePromise from "../imports/api.ts";
 import { serveHome } from "../agent/endpoint.mjs";
@@ -25,7 +26,8 @@ export function agentHome(env: Record<string, string | undefined> = process.env)
  *
  * The file is `~/.ai-serve/mcp.json` — the same file the server of the agent reads when it
  * starts. The entry of a server is free: a program with its arguments, or an address with
- * a token and the headers.
+ * a token and the headers. The file is read as JSON5 through lossless-json5 and written as
+ * strict JSON, so comments, unquoted keys and lossless numbers survive the read.
  */
 export interface McpServerEntry {
     name: string;
@@ -48,6 +50,38 @@ export function mcpFile(): string {
 }
 
 /**
+ * Read one JSON5 number the way the shared package does: safe values and special tokens
+ * stay regular numbers, a big integer becomes BigInt, and a finite number that no `number`
+ * can keep becomes a LosslessNumber with its canonical decimal spelling.
+ */
+function parseJson5Number(value: string): number | bigint | LosslessNumber {
+    const raw = String(value);
+    let sign = "";
+    let unsigned = raw;
+    if (unsigned[0] === "+" || unsigned[0] === "-") {
+        sign = unsigned[0];
+        unsigned = unsigned.slice(1);
+    }
+    if (unsigned === "Infinity") { return sign === "-" ? -Infinity : Infinity; }
+    if (unsigned === "NaN") { return NaN; }
+    if (/^0[xX][0-9a-fA-F]+$/.test(unsigned)) {
+        const magnitude = BigInt(unsigned);
+        if (magnitude <= BigInt(Number.MAX_SAFE_INTEGER)) {
+            const number = Number(magnitude);
+            return sign === "-" ? -number : number;
+        }
+        return sign === "-" ? -magnitude : magnitude;
+    }
+    let normalized = unsigned;
+    if (normalized.startsWith(".")) { normalized = `0${normalized}`; }
+    if (normalized.endsWith(".")) { normalized = `${normalized}0`; }
+    if (sign === "-") { normalized = `-${normalized}`; }
+    if (isSafeNumber(normalized)) { return Number(normalized); }
+    if (isInteger(normalized)) { return BigInt(normalized); }
+    return new LosslessNumber(normalized);
+}
+
+/**
  * Read the list of the servers.
  *
  * A file that is not there is an empty list; a file that is broken is **broken** — the
@@ -65,7 +99,10 @@ export async function readServers(file: string): Promise<{ servers: McpServerEnt
         return { servers: [], broken: false };
     }
     try {
-        const parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
+        const parsed = parseJSON5(raw.replace(/^\uFEFF/, ""), null, {
+            parseNumber: parseJson5Number,
+            onDuplicateKey: ({ newValue }) => newValue,
+        }) as { servers?: unknown } | unknown[] | null;
         const list = Array.isArray(parsed) ? parsed : parsed?.servers;
         if (!Array.isArray(list)) { return { servers: [], broken: true }; }
         return { servers: list as McpServerEntry[], broken: false };
@@ -79,7 +116,8 @@ export async function readServers(file: string): Promise<{ servers: McpServerEnt
  */
 export async function writeServers(file: string, servers: McpServerEntry[]): Promise<void> {
     await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, `${JSON.stringify({ servers }, null, 2)}\n`, "utf8");
+    const text = stringify({ servers }, null, 2) ?? "";
+    await writeFile(file, `${text}\n`, "utf8");
 }
 
 /**

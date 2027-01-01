@@ -77,6 +77,25 @@ suite('The servers of MCP', () => {
         assert.equal((await readServers(file)).broken, true);
     });
 
+    test('the list of the servers is read as lossless JSON5 and written back without losing numbers', async () => {
+        const dir = mkdtempSync(path.join(tmpdir(), 'vext-mcp-json5-'));
+        const file = path.join(dir, 'mcp.json');
+        writeFileSync(file, `{
+            // comments, unquoted keys and trailing commas are JSON5
+            servers: [
+                { name: 'one', command: 'node', timeoutMs: 9007199254740993, },
+            ],
+        }`, 'utf8');
+        const read = await readServers(file);
+        assert.equal(read.broken, false);
+        assert.equal(read.servers.length, 1);
+        assert.equal(read.servers[0].name, 'one');
+        assert.equal(read.servers[0].timeoutMs, 9007199254740993n);
+        await writeServers(file, read.servers);
+        const back = await readServers(file);
+        assert.equal(back.servers[0].timeoutMs, 9007199254740993n);
+    });
+
     test('the server is described by its program', () => {
         assert.match(describeServer({ name: 'a', command: 'npx', args: ['-y', 'x'] }), /npx -y x/);
         assert.match(describeServer({ name: 'b', url: 'https://host/mcp' }), /https:\/\/host\/mcp/);
